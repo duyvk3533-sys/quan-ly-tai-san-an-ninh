@@ -37,6 +37,11 @@ public class AssetRepository {
         return jdbc.sql(SELECT + " WHERE a.id = :id").param("id", id).query(MAPPER).optional();
     }
 
+    public Optional<Asset> findByCode(String code) {
+        return jdbc.sql(SELECT + " WHERE a.asset_code = :code")
+                .param("code", code).query(MAPPER).optional();
+    }
+
     public boolean userExists(int id) {
         return jdbc.sql("SELECT EXISTS(SELECT 1 FROM users WHERE id = :id)")
                 .param("id", id).query(Boolean.class).single();

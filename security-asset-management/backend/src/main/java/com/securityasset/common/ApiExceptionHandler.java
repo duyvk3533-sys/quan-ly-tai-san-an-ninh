@@ -12,6 +12,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -31,6 +32,13 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return new ApiError(Instant.now(), status.value(), message, path, errors);
     }
 
+    private HttpHeaders jsonHeaders(HttpHeaders headers) {
+        var result = new HttpHeaders();
+        result.putAll(headers);
+        result.setContentType(MediaType.APPLICATION_JSON);
+        return result;
+    }
+
     @Override
     protected ResponseEntity<Object> handleMethodArgumentNotValid(
             MethodArgumentNotValidException exception, HttpHeaders headers,
@@ -41,7 +49,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
                     .toLowerCase(Locale.ROOT);
             errors.putIfAbsent(field, error.getDefaultMessage());
         });
-        return new ResponseEntity<>(body(status, "Dữ liệu không hợp lệ.", request, errors), headers, status);
+        return new ResponseEntity<>(body(status, "Dữ liệu không hợp lệ.", request, errors), jsonHeaders(headers), status);
     }
 
     @Override
@@ -58,32 +66,32 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         if (exception instanceof ResponseStatusException response && response.getReason() != null) {
             message = response.getReason();
         }
-        return new ResponseEntity<>(body(status, message, request, Map.of()), headers, status);
+        return new ResponseEntity<>(body(status, message, request, Map.of()), jsonHeaders(headers), status);
     }
 
     @ExceptionHandler(DuplicateKeyException.class)
     ResponseEntity<ApiError> duplicate(DuplicateKeyException exception, WebRequest request) {
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON).body(
                 body(HttpStatus.CONFLICT, "Mã hoặc tên đã tồn tại.", request, Map.of()));
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<ApiError> integrity(DataIntegrityViolationException exception, WebRequest request) {
-        return ResponseEntity.status(HttpStatus.CONFLICT).body(body(HttpStatus.CONFLICT,
+        return ResponseEntity.status(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON).body(body(HttpStatus.CONFLICT,
                 "Thao tác vi phạm ràng buộc dữ liệu hoặc bản ghi đang được tham chiếu.", request, Map.of()));
     }
 
     @ExceptionHandler(DataAccessException.class)
     ResponseEntity<ApiError> database(DataAccessException exception, WebRequest request) {
         LOG.error("Database operation failed", exception);
-        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(body(
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON).body(body(
                 HttpStatus.SERVICE_UNAVAILABLE, "Cơ sở dữ liệu tạm thời không khả dụng.", request, Map.of()));
     }
 
     @ExceptionHandler(Exception.class)
     ResponseEntity<ApiError> unexpected(Exception exception, WebRequest request) {
         LOG.error("Unexpected API error", exception);
-        return ResponseEntity.internalServerError().body(body(
+        return ResponseEntity.internalServerError().contentType(MediaType.APPLICATION_JSON).body(body(
                 HttpStatus.INTERNAL_SERVER_ERROR, "Có lỗi khi xử lý yêu cầu.", request, Map.of()));
     }
 }

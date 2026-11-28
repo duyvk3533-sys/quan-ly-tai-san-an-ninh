@@ -1,4 +1,4 @@
-# Base API CRUD — danh mục và tài sản
+# API danh mục, tài sản và QR
 
 Backend: `backend/`, Java 21, Spring Boot 4.0.10, Spring MVC và Spring JDBC. Luồng xử lý: Controller → Service → Repository → MySQL. Các model và request dùng Java record; SQL dùng tham số bind. Schema được quản lý bằng SQL hiện có, backend không tự chạy seed hoặc migration.
 
@@ -20,10 +20,13 @@ Base URL mặc định: `http://localhost:5000/api`.
 | POST | /assets | 201, tài sản mới và header Location |
 | PUT | /assets/{id} | 200, tài sản đã cập nhật |
 | DELETE | /assets/{id} | 204, không có body |
+| GET | /assets/{id}/qr | 200, ảnh QR PNG |
+| GET | /scan/{assetCode} | 200, tra cứu tài sản theo nội dung QR |
+| GET | /scan?assetCode=... | 200, hỗ trợ cả mã có ký tự đặc biệt |
 
 ID là số nguyên dương. Chi tiết/cập nhật/xóa ID không tồn tại trả 404. Danh sách chưa phân trang; assets sắp xếp theo created_at giảm dần rồi id giảm dần; categories theo id tăng dần.
 
-POST và PUT nhận `Content-Type: application/json`. PUT là cập nhật đầy đủ: phải gửi lại các trường bắt buộc; trường tùy chọn bỏ qua được ghi NULL, riêng status bỏ qua hoặc NULL trở về active. Không gửi id, category (tên hiển thị), created_at, updated_at hoặc trường không nằm trong request; trường JSON không xác định trả 400.
+POST và PUT nhận `Content-Type: application/json`. PUT là cập nhật đầy đủ: phải gửi lại các trường bắt buộc; trường tùy chọn bỏ qua được ghi NULL, riêng status bỏ qua hoặc NULL trở về active. Không gửi id, category (tên hiển thị), qr_data, qr_code_url, created_at, updated_at hoặc trường không nằm trong request; trường JSON không xác định trả 400.
 
 ## 2. Danh mục
 
@@ -75,10 +78,49 @@ Request:
 - purchase_price tùy chọn, không âm, tối đa 13 chữ số nguyên và 2 chữ số thập phân, đơn vị VND.
 - Ngày dùng YYYY-MM-DD. Nếu biết cả hai ngày, warranty_expiry_date không trước purchase_date.
 - asset_code duy nhất. Serial có thể trùng.
-- Response thêm id, category (tên danh mục hiện tại), created_at và updated_at. Thời gian trả ISO-8601 theo UTC.
+- Response thêm id, category (tên danh mục hiện tại), qr_data, qr_code_url, created_at và updated_at. Thời gian trả ISO-8601 theo UTC.
 - GET /assets giữ mảng JSON trực tiếp, snake_case và giá trị status mà Dashboard đang sử dụng.
 
-## 4. Lỗi và quan hệ dữ liệu
+## 4. Tra cứu và sinh dữ liệu QR tự động
+
+Mọi response tài sản (kể cả tài sản mẫu đã có) tự có:
+
+```json
+{
+  "id": 1,
+  "asset_code": "CAM-001",
+  "qr_data": "CAM-001",
+  "qr_code_url": "/api/assets/1/qr"
+}
+```
+
+- Nội dung QR là mã tài sản chuẩn đang lưu trong MySQL. Không cần nhập qr_data khi tạo tài sản; hai trường QR chỉ dùng cho response.
+- Không lưu thêm cột hoặc file ảnh trùng với asset_code; ảnh được tạo trực tiếp từ mã hiện tại bằng [ZXing QRCodeWriter](https://zxing.github.io/zxing/apidocs/com/google/zxing/qrcode/QRCodeWriter.html) và Java ImageIO.
+- `GET /api/assets/{id}/qr` trả ảnh PNG 320×320, UTF-8, có vùng trắng quanh mã và mức sửa lỗi M. Header `Cache-Control: no-store` bảo đảm URL ảnh giữ nguyên theo ID nhưng nội dung phản ánh mã hiện tại.
+- `qr_code_url` là đường dẫn tương đối theo **origin backend**. Ví dụ ghép với `http://localhost:5000`, không ghép với origin Vite `:5173`.
+- Giải mã ảnh để nhận asset_code rồi gọi `GET /api/scan/CAM-001`. Endpoint `GET /scan/CAM-001` ngoài tiền tố /api cũng được hỗ trợ.
+- Với mã có dấu cách, tiếng Việt hoặc ký tự đặc biệt, nên dùng `GET /api/scan?assetCode=...` và để HTTP client encode giá trị query. Alias `GET /scan?assetCode=...` cũng được hỗ trợ. Cách này giữ nguyên mã có dấu `/`, không phụ thuộc việc server chấp nhận slash trong path.
+- Lookup dùng truy vấn có bind tham số, theo collation MySQL. Nếu quét cam-001, tài sản trả về vẫn có mã chuẩn CAM-001.
+- Mã trống hoặc quá 50 ký tự trả 400; mã không tồn tại trả 404. Các lỗi từ endpoint PNG vẫn trả JSON ngay cả khi client gửi `Accept: image/png`.
+- Nếu sửa asset_code, dữ liệu và ảnh QR chuyển sang mã mới; tem đã in bằng mã cũ cần được in lại. Nếu xóa tài sản, tra cứu mã và lấy ảnh QR của tài sản đó trả 404.
+
+Ví dụ PowerShell:
+
+```powershell
+Invoke-RestMethod -Uri 'http://localhost:5000/api/scan/CAM-001'
+Invoke-RestMethod -Uri 'http://localhost:5000/scan/CAM-001'
+Invoke-WebRequest -Uri 'http://localhost:5000/api/assets/1/qr' -OutFile 'CAM-001-qr.png'
+```
+
+Frontend Axios sau khi giải mã ảnh có thể dùng:
+
+```javascript
+api.get('/scan', { params: { assetCode: decodedText } });
+```
+
+Trang Scanner hiện vẫn là giao diện giả lập; kết nối camera/giải mã ảnh trong giao diện là phần việc riêng.
+
+## 5. Lỗi và quan hệ dữ liệu
 
 | HTTP | Tình huống |
 | --- | --- |
@@ -107,7 +149,7 @@ Không trả SQL hoặc stack trace trong response.
 
 Danh mục đang có tài sản không được xóa (409). Tài sản đã có nhật ký bảo trì không được xóa (409), giữ lịch sử. Các kiểm tra FK/UNIQUE vẫn do MySQL đảm bảo khi có nhiều yêu cầu đồng thời.
 
-## 5. Cấu hình và chạy thử
+## 6. Cấu hình và chạy thử
 
 Ứng dụng đọc `.env` tại thư mục đang chạy và `.env` ở thư mục cha; biến môi trường hệ điều hành được ưu tiên hơn file. Các biến hỗ trợ:
 
@@ -121,7 +163,7 @@ Danh mục đang có tài sản không được xóa (409). Tài sản đã có 
 | DB_PASS | MYSQL_ROOT_PASSWORD hoặc rootpassword |
 | CORS_ALLOWED_ORIGINS | http://localhost:5173,http://127.0.0.1:5173 |
 
-CORS áp dụng /api/** và hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User/Maintenance. Trang Assets hiện còn dùng dữ liệu local; kết nối CRUD giao diện là đầu việc tiếp theo.
+CORS áp dụng /api/**, /scan và /scan/**, hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User/Maintenance. Trang Assets hiện còn dùng dữ liệu local; kết nối CRUD giao diện là đầu việc tiếp theo.
 
 Ví dụ PowerShell tạo danh mục rồi tạo tài sản thuộc danh mục đó:
 
@@ -145,7 +187,7 @@ $asset = Invoke-RestMethod -Method Post -Uri "$api/assets" -ContentType 'applica
 Invoke-RestMethod -Uri "$api/assets/$($asset.id)"
 ```
 
-## 6. Kiểm tra tích hợp
+## 7. Kiểm tra tích hợp
 
 Từ security-asset-management:
 
@@ -153,11 +195,11 @@ Từ security-asset-management:
 python backend/scripts/verify_api.py
 ```
 
-Script build JAR, tạo MySQL 8.0 tạm trên cổng ngẫu nhiên tại 127.0.0.1, chạy Spring Boot trên cổng riêng và kiểm tra HTTP thật. Nó dùng database/init.sql để khởi tạo đúng schema, không dùng CSDL/volume dự án, và tự dừng tiến trình Java cùng container thử nghiệm.
+Script build JAR, tạo MySQL 8.0 tạm trên cổng ngẫu nhiên tại 127.0.0.1, chạy Spring Boot trên cổng riêng và kiểm tra HTTP thật. Nó dùng database/init.sql để khởi tạo đúng schema, không dùng CSDL/volume dự án, và tự dừng tiến trình Java cùng container thử nghiệm. Các ảnh QR nhận qua HTTP được giải mã lại bằng helper Java `backend/scripts/DecodeQr.java` để kiểm tra nội dung thực tế; script không cần thêm thư viện Python.
 
 Có thể dùng `--skip-build` để kiểm tra JAR đã build khi chỉ sửa script kiểm tra.
 
-## 7. Nhánh và Pull Request
+## 8. Nhánh và Pull Request
 
 Nhánh cá nhân của Tường là `feature/tuong`, chứa cả phần thiết kế CSDL và API Spring Boot.
 

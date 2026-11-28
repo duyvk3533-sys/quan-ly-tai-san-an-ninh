@@ -8,9 +8,11 @@ src/main/java/com/securityasset/
 ├── config/                 # CORS
 ├── common/                 # JSON lỗi và xử lý ngoại lệ
 ├── category/               # Model, Request, Repository, Service, Controller
-└── asset/                  # Model, Request, Repository, Service, Controller
+├── asset/                  # Model, Request, Repository, Service, Controller
+└── qr/                     # Tra cứu mã tài sản và tạo ảnh QR
 src/main/resources/application.properties
-scripts/verify_api.py       # Kiểm tra HTTP với MySQL tạm
+scripts/verify_api.py       # Kiểm tra HTTP với MySQL tạm và giải mã QR
+scripts/DecodeQr.java       # Helper kiểm tra ảnh QR thực tế
 ```
 
 Khởi động MySQL theo [README dự án](../README.md), cấu hình `.env` từ `.env.example`, rồi chạy trong thư mục này:
@@ -33,5 +35,7 @@ $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21'
 $env:Path = "$env:JAVA_HOME\bin;$env:Path"
 mvn -version
 ```
+
+API tự trả qr_data và qr_code_url cho tài sản. Tra cứu bằng `GET /api/scan/{assetCode}` (hoặc `GET /scan/{assetCode}`), lấy ảnh bằng `GET /api/assets/{id}/qr`.
 
 Hợp đồng JSON, endpoint và ví dụ gọi API: [docs/api-crud.md](../docs/api-crud.md).

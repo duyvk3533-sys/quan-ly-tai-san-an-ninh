@@ -17,11 +17,13 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        registry.addMapping("/api/**")
-                .allowedOrigins(allowedOrigins)
-                .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
-                .allowedHeaders("Content-Type", "Accept")
-                .exposedHeaders("Location")
-                .maxAge(3600);
+        for (String path : new String[]{"/api/**", "/scan", "/scan/**"}) {
+            registry.addMapping(path)
+                    .allowedOrigins(allowedOrigins)
+                    .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
+                    .allowedHeaders("Content-Type", "Accept")
+                    .exposedHeaders("Location", "Content-Disposition")
+                    .maxAge(3600);
+        }
     }
 }

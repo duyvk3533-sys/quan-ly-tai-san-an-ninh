@@ -7,18 +7,21 @@ Only this runner's container and Java/Maven processes are stopped during cleanup
 import argparse
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
+import struct
 import subprocess
 import tempfile
 import time
 import uuid
+import zipfile
 from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 PROJECT = Path(__file__).resolve().parents[1]
@@ -136,6 +139,67 @@ class Verification:
             self.check(label + " returns structured error", isinstance(content, dict) and "trace" not in content)
         return content, response_headers
 
+    def request_binary(self, method, path, headers=None):
+        request_headers = {"Accept": "image/png"}
+        request_headers.update(headers or {})
+        request = Request(self.base_url + path, method=method, headers=request_headers)
+        try:
+            response = urlopen(request, timeout=15)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.code, response.read(), response.headers
+
+    def decode_qr(self, image):
+        if not hasattr(self, "qr_core_path"):
+            self.qr_core_path = self.log_path.parent / "zxing-core.jar"
+            with zipfile.ZipFile(JAR) as archive:
+                self.qr_core_path.write_bytes(archive.read("BOOT-INF/lib/core-3.5.4.jar"))
+        image_path = self.log_path.parent / ("qr-" + uuid.uuid4().hex + ".png")
+        image_path.write_bytes(image)
+        result = run([
+            self.java_executable, "-Dfile.encoding=UTF-8", "--class-path",
+            str(self.qr_core_path), str(PROJECT / "scripts" / "DecodeQr.java"),
+            str(image_path),
+        ], timeout=60)
+        if result.returncode:
+            raise RuntimeError("Could not decode actual HTTP QR image: " + result.stderr)
+        return result.stdout
+
+    def verify_qr(self, label, asset):
+        path = asset["qr_code_url"]
+        self.check(label + " metadata is generated from stored code",
+                   asset.get("qr_data") == asset["asset_code"]
+                   and path == f"/api/assets/{asset['id']}/qr")
+        status, image, headers = self.request_binary("GET", path)
+        self.check(label + " PNG endpoint", status == 200)
+        self.check(label + " PNG content type",
+                   headers.get_content_type() == "image/png")
+        self.check(label + " PNG signature and dimensions",
+                   len(image) >= 24 and image[:8] == b"\x89PNG\r\n\x1a\n"
+                   and struct.unpack(">II", image[16:24]) == (320, 320))
+        self.check(label + " disables stale image caching",
+                   "no-store" in headers.get("Cache-Control", "").lower())
+        filename = headers.get_filename() or ""
+        self.check(label + " safe numeric filename",
+                   re.fullmatch(r"[A-Za-z0-9._-]+\.png", filename) is not None
+                   and re.search(rf"(?<!\d){asset['id']}(?!\d)", filename) is not None
+                   and asset["asset_code"] not in filename)
+        self.check(label + " decodes to canonical stored code",
+                   self.decode_qr(image) == asset["asset_code"])
+
+    def expect_qr_error(self, label, path, expected_status):
+        status, raw, headers = self.request_binary("GET", path)
+        self.check(label, status == expected_status)
+        try:
+            content = json.loads(raw)
+        except (ValueError, UnicodeDecodeError):
+            raise AssertionError(label + ": expected structured JSON, got " + repr(raw[:200]))
+        self.check(label + " returns JSON despite image Accept",
+                   headers.get_content_type() == "application/json"
+                   and isinstance(content, dict) and content.get("status") == expected_status
+                   and "trace" not in content)
+
     def start_database(self):
         print("Starting isolated MySQL container " + self.container, flush=True)
         result = run([
@@ -219,6 +283,7 @@ class Verification:
         java = str(Path(java_home) / "bin" / java_name) if java_home else shutil.which(java_name)
         if not java or not Path(java).is_file():
             raise RuntimeError("Java was not found; set JAVA_HOME or add Java to PATH.")
+        self.java_executable = java
         print("Starting Spring Boot on an isolated loopback port...", flush=True)
         self.java_process = subprocess.Popen(
             [java, "-jar", str(JAR)], cwd=PROJECT, env=environment,
@@ -246,6 +311,39 @@ class Verification:
         self.check("all seeded data is visible", len(categories) == 5 and len(assets) == 15)
         cam_category = next(item for item in categories if item["code"] == "CAM")
         cam_asset = next(item for item in assets if item["asset_code"] == "CAM-001")
+        self.verify_qr("seeded asset QR", cam_asset)
+        for prefix in ("/api/scan/", "/scan/"):
+            scanned, _ = self.expect("scan path lookup " + prefix, "GET",
+                                     prefix + quote("cam-001", safe=""))
+            self.check("scan path returns canonical asset " + prefix,
+                       scanned["id"] == cam_asset["id"] and scanned["qr_data"] == "CAM-001"
+                       and scanned["category"] == cam_category["name"])
+        for prefix in ("/api/scan", "/scan"):
+            scanned, _ = self.expect("scan query lookup " + prefix, "GET",
+                                     prefix + "?" + urlencode({"assetCode": "  cam-001  "}))
+            self.check("scan query trims and returns canonical asset " + prefix,
+                       scanned["id"] == cam_asset["id"] and scanned["qr_data"] == "CAM-001")
+        self.expect("unknown scan code", "GET", "/api/scan/UNKNOWN-" + token, status=404)
+        for label, query in (
+            ("missing scan query code", ""),
+            ("blank scan query code", "?" + urlencode({"assetCode": " \t\n"})),
+            ("overlength scan query code", "?" + urlencode({"assetCode": "x" * 51})),
+        ):
+            self.expect(label, "GET", "/api/scan" + query, status=400)
+        self.expect("overlength scan path code", "GET", "/api/scan/" + "x" * 51, status=400)
+        self.expect_qr_error("unknown asset PNG", "/api/assets/2147483647/qr", 404)
+        self.expect_qr_error("nonpositive asset PNG id", "/api/assets/0/qr", 400)
+        self.expect_qr_error("malformed asset PNG id", "/api/assets/abc/qr", 400)
+        for path in ("/api/scan/CAM-001", "/scan/CAM-001",
+                     "/scan?" + urlencode({"assetCode": "CAM-001"})):
+            _, scan_headers = self.expect("scan CORS " + path, "GET", path,
+                                          headers={"Origin": "http://localhost:5173"})
+            self.check("scan CORS echoes allowed origin " + path,
+                       scan_headers.get("Access-Control-Allow-Origin") == "http://localhost:5173")
+        png_status, _, png_headers = self.request_binary("GET", cam_asset["qr_code_url"],
+                                                       headers={"Origin": "http://localhost:5173"})
+        self.check("QR PNG CORS echoes allowed origin",
+                   png_status == 200 and png_headers.get("Access-Control-Allow-Origin") == "http://localhost:5173")
         self.check("asset API keeps category label and snake_case",
                    cam_asset["category"] == cam_category["name"]
                    and cam_asset["category_id"] == cam_category["id"]
@@ -317,6 +415,12 @@ class Verification:
         asset, asset_location = self.expect("create asset", "POST", "/api/assets", asset_body, 201)
         asset_id = asset["id"]
         asset_path = f"/api/assets/{asset_id}"
+        self.verify_qr("created asset QR", asset)
+        for field, forged in (("qr_data", "FORGED"), ("qr_code_url", "/unexpected.png")):
+            self.expect("read-only QR field rejected " + field, "POST", "/api/assets",
+                        {**asset_body, field: forged}, 400)
+        self.expect("read-only QR field rejected on update", "PUT", asset_path,
+                    {**asset_body, "qr_data": "FORGED"}, 400)
         self.check("asset Location header", urlparse(asset_location.get("Location", "")).path == asset_path)
         self.check("asset timestamps serialize as ISO UTC strings",
                    all(is_iso_utc_timestamp(asset.get(field)) for field in ("created_at", "updated_at")))
@@ -417,7 +521,35 @@ class Verification:
         self.check("CORS does not allow untrusted origin",
                    denied_headers.get("Access-Control-Allow-Origin") is None)
 
+        special_code = ("QR/ĐẶC-BIỆT ?#%+';" + token).ljust(50, "Z")
+        special_asset, _ = self.expect("create asset with URL-reserved Unicode code", "POST", "/api/assets", {
+            "asset_code": special_code, "name": "QR Unicode và ký tự đặc biệt", "category_id": category_id,
+        }, 201)
+        self.verify_qr("Unicode and URL-reserved asset QR", special_asset)
+        for prefix in ("/api/scan", "/scan"):
+            special_scan, _ = self.expect("Unicode scan query " + prefix, "GET",
+                                         prefix + "?" + urlencode({"assetCode": special_code.lower()}))
+            self.check("Unicode scan returns stored canonical code " + prefix,
+                       special_scan["id"] == special_asset["id"] and special_scan["qr_data"] == special_code)
+        self.expect("delete extra QR asset", "DELETE", f"/api/assets/{special_asset['id']}", status=204)
+
+        renamed_code = "QR-RENAMED-" + token
+        renamed_asset, _ = self.expect("rename asset code updates QR metadata", "PUT", asset_path,
+                                      {**minimal_update, "asset_code": renamed_code})
+        self.check("asset QR image URL stays stable after code rename",
+                   renamed_asset["qr_code_url"] == asset["qr_code_url"])
+        self.verify_qr("renamed asset QR", renamed_asset)
+        self.expect("old QR payload no longer resolves after rename", "GET",
+                    "/api/scan/" + quote(asset_body["asset_code"], safe=""), status=404)
+        renamed_scan, _ = self.expect("new QR payload resolves after rename", "GET",
+                                     "/scan/" + quote(renamed_code, safe=""))
+        self.check("renamed scan returns current canonical QR payload",
+                   renamed_scan["id"] == asset_id and renamed_scan["qr_data"] == renamed_code)
+
         self.expect("delete created asset", "DELETE", asset_path, status=204)
+        self.expect_qr_error("deleted asset PNG returns 404", asset["qr_code_url"], 404)
+        self.expect("deleted QR payload returns 404", "GET",
+                    "/api/scan/" + quote(renamed_code, safe=""), status=404)
         self.expect("deleted asset returns 404", "GET", asset_path, status=404)
         self.expect("delete category after asset removal", "DELETE", category_path, status=204)
         self.expect("deleted category returns 404", "GET", category_path, status=404)

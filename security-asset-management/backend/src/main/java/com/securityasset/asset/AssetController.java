@@ -1,9 +1,14 @@
 package com.securityasset.asset;
 
+import com.securityasset.qr.QrCodeService;
 import java.net.URI;
 import java.util.List;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -11,9 +16,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/assets")
 public class AssetController {
     private final AssetService service;
+    private final QrCodeService qrCodes;
 
-    public AssetController(AssetService service) {
+    public AssetController(AssetService service, QrCodeService qrCodes) {
         this.service = service;
+        this.qrCodes = qrCodes;
     }
 
     @GetMapping
@@ -24,6 +31,17 @@ public class AssetController {
     @GetMapping("/{id}")
     public Asset get(@PathVariable @Positive int id) {
         return service.get(id);
+    }
+
+    @GetMapping("/{id}/qr")
+    public ResponseEntity<byte[]> qr(@PathVariable @Positive int id) {
+        Asset asset = service.get(id);
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
+                        .filename("asset-" + id + "-qr.png").build().toString())
+                .body(qrCodes.png(asset.qrData()));
     }
 
     @PostMapping

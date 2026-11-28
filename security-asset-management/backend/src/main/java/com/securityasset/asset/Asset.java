@@ -1,5 +1,6 @@
 package com.securityasset.asset;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -10,4 +11,13 @@ public record Asset(
         String warranty, String serial, String description, String manufacturer,
         String model, String supplier, BigDecimal purchasePrice, LocalDate warrantyExpiryDate,
         Instant createdAt, Instant updatedAt) {
+    @JsonProperty("qr_data")
+    public String qrData() {
+        return assetCode;
+    }
+
+    @JsonProperty("qr_code_url")
+    public String qrCodeUrl() {
+        return "/api/assets/" + id + "/qr";
+    }
 }

@@ -27,6 +27,18 @@ public class AssetService {
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài sản."));
     }
 
+    public Asset getByCode(String assetCode) {
+        if (assetCode == null || assetCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã tài sản không được để trống.");
+        }
+        String code = assetCode.strip();
+        if (code.length() > 50) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã tài sản không được quá 50 ký tự.");
+        }
+        return repository.findByCode(code).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy tài sản có mã này."));
+    }
+
     @Transactional
     public Asset create(AssetRequest request) {
         validateReferences(request);
