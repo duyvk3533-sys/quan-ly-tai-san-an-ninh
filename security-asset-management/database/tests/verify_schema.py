@@ -173,13 +173,13 @@ try:
     fresh_signature = signature("security_asset_db")
     business_checks("security_asset_db")
 
-    controller = (ROOT / "backend/src/controllers/assetController.js").read_text(encoding="utf-8")
-    match = re.search(r"db\.query\(\s*`(.*?)`\s*\)", controller, re.S)
-    if not match:
-        raise AssertionError("Cannot locate the asset controller query")
-    query = match.group(1)
+    # Schema checks remain independent of the backend implementation.
+    # Actual HTTP compatibility is covered by backend/scripts/verify_api.py.
+    query = ("SELECT a.*, c.name AS category FROM assets a "
+             "JOIN categories c ON c.id=a.category_id "
+             "ORDER BY a.created_at DESC, a.id DESC")
     api_result = sql(query, headers=True).splitlines()
-    check("actual API SQL returns 15 assets and category label",
+    check("category JOIN returns 15 assets and category label",
           len(api_result) == 16 and "category" in api_result[0].split("\t"))
     sql(init, database=None)
     check("seed replay does not duplicate rows",

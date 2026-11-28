@@ -1,0 +1,162 @@
+# Base API CRUD — danh mục và tài sản
+
+Backend: `backend/`, Java 21, Spring Boot 4.0.10, Spring MVC và Spring JDBC. Luồng xử lý: Controller → Service → Repository → MySQL. Các model và request dùng Java record; SQL dùng tham số bind. Schema được quản lý bằng SQL hiện có, backend không tự chạy seed hoặc migration.
+
+Spring JDBC cung cấp `JdbcClient` cho truy vấn và cập nhật có bind tham số: [Spring Framework](https://docs.spring.io/spring-framework/reference/data-access/jdbc/core.html). Cấu hình tên JSON được cung cấp qua `spring.jackson.property-naming-strategy`: [Spring Boot](https://docs.spring.io/spring-boot/4.0/appendix/application-properties/index.html).
+
+## 1. Endpoint
+
+Base URL mặc định: `http://localhost:5000/api`.
+
+| Phương thức | Đường dẫn | Kết quả |
+| --- | --- | --- |
+| GET | /categories | 200, mảng danh mục |
+| GET | /categories/{id} | 200, chi tiết danh mục |
+| POST | /categories | 201, danh mục mới và header Location |
+| PUT | /categories/{id} | 200, danh mục đã cập nhật |
+| DELETE | /categories/{id} | 204, không có body |
+| GET | /assets | 200, mảng tài sản |
+| GET | /assets/{id} | 200, chi tiết tài sản |
+| POST | /assets | 201, tài sản mới và header Location |
+| PUT | /assets/{id} | 200, tài sản đã cập nhật |
+| DELETE | /assets/{id} | 204, không có body |
+
+ID là số nguyên dương. Chi tiết/cập nhật/xóa ID không tồn tại trả 404. Danh sách chưa phân trang; assets sắp xếp theo created_at giảm dần rồi id giảm dần; categories theo id tăng dần.
+
+POST và PUT nhận `Content-Type: application/json`. PUT là cập nhật đầy đủ: phải gửi lại các trường bắt buộc; trường tùy chọn bỏ qua được ghi NULL, riêng status bỏ qua hoặc NULL trở về active. Không gửi id, category (tên hiển thị), created_at, updated_at hoặc trường không nằm trong request; trường JSON không xác định trả 400.
+
+## 2. Danh mục
+
+Request:
+
+```json
+{
+  "code": "DEMO",
+  "name": "Thiết bị thử nghiệm",
+  "description": "Nhóm thiết bị phục vụ kiểm thử",
+  "maintenance_interval_days": 90
+}
+```
+
+- code và name bắt buộc, không rỗng sau khi loại dấu cách đầu/cuối; giới hạn tương ứng 50 và 100 ký tự.
+- description tùy chọn, tối đa 16000 ký tự.
+- maintenance_interval_days tùy chọn; khi có phải là số nguyên dương.
+- code và name duy nhất theo collation MySQL: không phân biệt hoa/thường và dấu.
+- Response gồm các trường request cùng id, created_at và updated_at.
+
+## 3. Tài sản
+
+Request:
+
+```json
+{
+  "asset_code": "DEMO-001",
+  "name": "Camera thử nghiệm",
+  "category_id": 1,
+  "assigned_user_id": null,
+  "location": "Phòng kiểm thử",
+  "status": "active",
+  "purchase_date": "2026-11-28",
+  "warranty": "24 tháng",
+  "serial": "DEMO-SERIAL-001",
+  "description": "Thiết bị minh họa",
+  "manufacturer": "Hãng mẫu",
+  "model": "CAM-DEMO",
+  "supplier": "Nhà cung cấp mẫu",
+  "purchase_price": 2500000.00,
+  "warranty_expiry_date": "2028-11-28"
+}
+```
+
+- asset_code, name và category_id bắt buộc; mã tối đa 50 ký tự, tên tối đa 255 ký tự.
+- category_id phải tồn tại. assigned_user_id tùy chọn; nếu có phải là ID người dùng tồn tại, không giới hạn vai trò technician.
+- status nhận active, maintenance, broken; mặc định active.
+- location tối đa 255; warranty/serial/model tối đa 100; manufacturer/supplier tối đa 150; description tối đa 16000 ký tự.
+- purchase_price tùy chọn, không âm, tối đa 13 chữ số nguyên và 2 chữ số thập phân, đơn vị VND.
+- Ngày dùng YYYY-MM-DD. Nếu biết cả hai ngày, warranty_expiry_date không trước purchase_date.
+- asset_code duy nhất. Serial có thể trùng.
+- Response thêm id, category (tên danh mục hiện tại), created_at và updated_at. Thời gian trả ISO-8601 theo UTC.
+- GET /assets giữ mảng JSON trực tiếp, snake_case và giá trị status mà Dashboard đang sử dụng.
+
+## 4. Lỗi và quan hệ dữ liệu
+
+| HTTP | Tình huống |
+| --- | --- |
+| 400 | JSON sai/không có body, trường không xác định, validation sai, ID tham chiếu không tồn tại |
+| 404 | Không tìm thấy tài nguyên |
+| 405 | Phương thức HTTP không được hỗ trợ |
+| 409 | Trùng mã/tên, xóa dữ liệu đang được tham chiếu hoặc xung đột FK khi ghi |
+| 503 | Không truy cập được CSDL |
+| 500 | Lỗi máy chủ ngoài dự kiến |
+
+Lỗi có cấu trúc thống nhất; lỗi validation theo trường nằm trong errors:
+
+```json
+{
+  "timestamp": "2026-11-28T00:00:00Z",
+  "status": 400,
+  "message": "Dữ liệu không hợp lệ.",
+  "path": "/api/assets",
+  "errors": {
+    "asset_code": "must not be blank"
+  }
+}
+```
+
+Không trả SQL hoặc stack trace trong response.
+
+Danh mục đang có tài sản không được xóa (409). Tài sản đã có nhật ký bảo trì không được xóa (409), giữ lịch sử. Các kiểm tra FK/UNIQUE vẫn do MySQL đảm bảo khi có nhiều yêu cầu đồng thời.
+
+## 5. Cấu hình và chạy thử
+
+Ứng dụng đọc `.env` tại thư mục đang chạy và `.env` ở thư mục cha; biến môi trường hệ điều hành được ưu tiên hơn file. Các biến hỗ trợ:
+
+| Biến | Mặc định |
+| --- | --- |
+| PORT | 5000 |
+| DB_HOST | localhost |
+| DB_PORT | MYSQL_PORT hoặc 3306 |
+| DB_NAME | MYSQL_DATABASE hoặc security_asset_db |
+| DB_USER | root |
+| DB_PASS | MYSQL_ROOT_PASSWORD hoặc rootpassword |
+| CORS_ALLOWED_ORIGINS | http://localhost:5173,http://127.0.0.1:5173 |
+
+CORS áp dụng /api/** và hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User/Maintenance. Trang Assets hiện còn dùng dữ liệu local; kết nối CRUD giao diện là đầu việc tiếp theo.
+
+Ví dụ PowerShell tạo danh mục rồi tạo tài sản thuộc danh mục đó:
+
+```powershell
+$api = 'http://localhost:5000/api'
+$categoryBody = @{
+    code = 'DEMO'
+    name = 'Thiết bị thử nghiệm'
+    maintenance_interval_days = 90
+} | ConvertTo-Json
+
+$category = Invoke-RestMethod -Method Post -Uri "$api/categories" -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($categoryBody))
+
+$assetBody = @{
+    asset_code = 'DEMO-001'
+    name = 'Camera thử nghiệm'
+    category_id = $category.id
+} | ConvertTo-Json
+
+$asset = Invoke-RestMethod -Method Post -Uri "$api/assets" -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($assetBody))
+Invoke-RestMethod -Uri "$api/assets/$($asset.id)"
+```
+
+## 6. Kiểm tra tích hợp
+
+Từ security-asset-management:
+
+```powershell
+python backend/scripts/verify_api.py
+```
+
+Script build JAR, tạo MySQL 8.0 tạm trên cổng ngẫu nhiên tại 127.0.0.1, chạy Spring Boot trên cổng riêng và kiểm tra HTTP thật. Nó dùng database/init.sql để khởi tạo đúng schema, không dùng CSDL/volume dự án, và tự dừng tiến trình Java cùng container thử nghiệm.
+
+Có thể dùng `--skip-build` để kiểm tra JAR đã build khi chỉ sửa script kiểm tra.
+
+## 7. Nhánh và Pull Request
+
+Nhánh `feature/tuong-springboot-crud` dựa trên phần CSDL ở `feature/tuong-database-schema`. Khi PR CSDL còn mở, có thể đặt base PR Spring Boot là nhánh CSDL để chỉ xem phần mới. Sau khi CSDL được merge vào develop, chuyển base PR Spring Boot về develop.

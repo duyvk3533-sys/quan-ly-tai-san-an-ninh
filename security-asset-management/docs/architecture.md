@@ -1,94 +1,50 @@
-# Kiến trúc hệ thống & Triển khai (Component / Deployment Architecture)
+# Kiến trúc hệ thống và triển khai
 
-Tài liệu mô tả **Sơ đồ triển khai (Deployment Diagram)**, **Sơ đồ thành phần (Component Diagram)** và **Mô hình thực thể kết hợp (ERD)** cho hệ thống **Quản lý Tài sản và Thiết bị An ninh**.
+Hệ thống Quản lý Tài sản và Thiết bị An ninh dùng frontend React, backend Spring Boot và MySQL. Chi tiết API: [api-crud.md](api-crud.md).
 
----
-
-## 1. Sơ đồ triển khai (Deployment Diagram)
-
-Mô tả môi trường thực thi local gồm trình duyệt người dùng, tiến trình Node.js Backend và Docker Container MySQL 8.0 cùng volume lưu trữ bền vững.
+## 1. Sơ đồ triển khai
 
 ```mermaid
 flowchart TB
-    subgraph ClientNode["<<device>> Client Browser (Trình duyệt người dùng)"]
-        BrowserSPA["<<artifact>> React 18 SPA\n(Vite Dev :5173 / Static dist)"]
+    Browser["Trình duyệt - React SPA :5173"]
+    subgraph Runtime["Local hoặc Docker Compose"]
+        Backend["Spring Boot 4 / Java 21 :5000<br/>backend/"]
+        MySQL[("MySQL 8.0 :3306<br/>security_asset_db")]
+        Volume["Docker volume mysql_data"]
+        Init["database/init.sql<br/>chỉ chạy khi dữ liệu trống"]
     end
-
-    subgraph HostNode["<<device>> Local Host Machine (Windows / Linux)"]
-        subgraph NodeRuntime["<<executionEnvironment>> Node.js v18+ Runtime"]
-            ExpressServer["<<artifact>> Express.js REST API\n(backend/src/server.js)\nPort: 5000"]
-            EnvFile["<<artifact>> backend/.env\n(PORT, DB_HOST, DB_USER, DB_PASS, DB_NAME)"]
-        end
-
-        subgraph DockerEngine["<<executionEnvironment>> Docker Engine / Docker Compose"]
-            subgraph MysqlContainer["<<container>> security_asset_db (image: mysql:8.0)"]
-                MySQLDaemon["<<database>> mysqld 8.0\nPort: 3306 (utf8mb4_unicode_ci)\nHealthcheck: SELECT 1 FROM maintenances"]
-                InitMount["<<mount>> /docker-entrypoint-initdb.d/01-init.sql\n(:ro)"]
-            end
-            NamedVolume["<<volume>> mysql_data\n(/var/lib/mysql)"]
-        end
-
-        HostFiles["<<filesystem>> Repository Files\n- database/init.sql\n- database/backup.sh (mysqldump)"]
-    end
-
-    BrowserSPA -- "HTTP / JSON\nhttp://localhost:5000/api/*" --> ExpressServer
-    EnvFile -. "dotenv.config()" .-> ExpressServer
-    ExpressServer -- "TCP / MySQL Protocol\nlocalhost:3306 (mysql2 pool)" --> MySQLDaemon
-    MySQLDaemon <-- "Persist Data" --> NamedVolume
-    HostFiles -. "Bind Mount ./database/init.sql" .-> InitMount
-    InitMount -. "Auto-run on empty volume" .-> MySQLDaemon
-    HostFiles -. "docker exec mysqldump" .-> MySQLDaemon
+    Browser -->|"HTTP /api/categories, /api/assets"| Backend
+    Backend -->|"JDBC / prepared statements"| MySQL
+    Init -.-> MySQL
+    MySQL --- Volume
 ```
 
----
+Chạy local: Java/Maven cho backend, Node/Vite cho frontend và Docker cho MySQL. Chạy fullstack: Compose build backend và frontend. Cấu hình lấy từ biến môi trường hoặc file .env; CSDL đang có dùng migration theo tài liệu, backend không tự thay đổi schema.
 
-## 2. Sơ đồ thành phần (Component Diagram)
-
-Mô tả cấu trúc các module phần mềm bên trong Frontend, Backend và tầng Cơ sở dữ liệu.
+## 2. Sơ đồ thành phần
 
 ```mermaid
 flowchart LR
-    subgraph Frontend["Frontend (React + Vite + React Router)"]
-        AppShell["App.jsx\n(Sidebar, Topbar, Router)"]
-        DashboardPage["Dashboard.jsx\n(Thống kê & Bảng tổng quan)"]
-        AssetsPage["AssetsPage.jsx\n(CRUD, Tìm kiếm, Lọc tài sản)"]
-        ScannerPage["ScannerPage.jsx\n(Camera / Upload QR)"]
-        MaintenancePage["MaintenancePage.jsx\n(Nhật ký bảo trì)"]
-        ApiClient["services/api.js\n(Axios baseURL :5000/api)"]
-
-        AppShell --> DashboardPage
-        AppShell --> AssetsPage
-        AppShell --> ScannerPage
-        AppShell --> MaintenancePage
-        DashboardPage --> ApiClient
+    Frontend["React / Axios<br/>GET /api/assets"]
+    subgraph SpringBoot["backend / com.securityasset"]
+        Controllers["category/CategoryController<br/>asset/AssetController"]
+        Validation["Request DTO / Bean Validation"]
+        Services["CategoryService / AssetService<br/>transaction và kiểm tra tham chiếu"]
+        Repositories["CategoryRepository / AssetRepository<br/>JdbcClient"]
+        Errors["common/ApiExceptionHandler"]
+        Cors["config/WebConfig / CORS"]
+        Controllers --> Validation
+        Controllers --> Services
+        Services --> Repositories
+        Controllers -.-> Errors
+        Cors -.-> Controllers
     end
-
-    subgraph Backend["Backend (Node.js + Express)"]
-        ServerEntry["src/server.js\n(CORS, express.json, /api/assets)"]
-        AssetRoutes["routes/assetRoutes.js\n(GET /)"]
-        AssetController["controllers/assetController.js\n(getAllAssets)"]
-        DbPool["config/database.js\n(mysql2/promise Pool)"]
-
-        ServerEntry --> AssetRoutes
-        AssetRoutes --> AssetController
-        AssetController --> DbPool
-    end
-
-    subgraph Database["MySQL Database (security_asset_db)"]
-        UsersTbl[("users\n(Người dùng / Kỹ thuật viên)")]
-        CategoriesTbl[("categories\n(Danh mục thiết bị)")]
-        AssetsTbl[("assets\n(Thiết bị an ninh)")]
-        MaintenancesTbl[("maintenances\n(Lịch & Nhật ký bảo trì)")]
-
-        CategoriesTbl -- "1 : N" --> AssetsTbl
-        UsersTbl -- "1 : N (assigned_user_id)" --> AssetsTbl
-        AssetsTbl -- "1 : N" --> MaintenancesTbl
-        UsersTbl -- "1 : N (technician_id)" --> MaintenancesTbl
-    end
-
-    ApiClient -- "REST GET /api/assets" --> ServerEntry
-    DbPool -- "SQL Query (utf8mb4)" --> AssetsTbl
+    DB[("MySQL<br/>users / categories / assets / maintenances")]
+    Frontend --> Controllers
+    Repositories --> DB
 ```
+
+CRUD hiện có cho Category và Asset. User và Maintenance cung cấp dữ liệu tham chiếu; chưa có API quản lý cho hai bảng này. AssetsPage vẫn dùng dữ liệu local, Dashboard tiếp tục đọc mảng tài sản từ API.
 
 ---
 
