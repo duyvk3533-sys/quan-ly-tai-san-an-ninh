@@ -94,12 +94,14 @@ flowchart LR
 
 ## 3. Sơ đồ quan hệ dữ liệu (ERD - `security_asset_db`)
 
+Từ điển thuộc tính, quy tắc nghiệp vụ và cách nâng cấp: [Thiết kế CSDL](database-schema.md).
+
 ```mermaid
 erDiagram
-    users ||--o{ assets : "assigned_user_id"
+    users |o--o{ assets : "assigned_user_id"
     categories ||--o{ assets : "category_id"
     assets ||--o{ maintenances : "asset_id"
-    users ||--o{ maintenances : "technician_id"
+    users |o--o{ maintenances : "technician_id"
 
     users {
         int id PK
@@ -107,7 +109,7 @@ erDiagram
         varchar full_name
         varchar email UK
         varchar password_hash
-        enum role "admin | technician | staff"
+        enum role "admin / technician / staff"
         varchar department
         varchar phone
         boolean is_active
@@ -120,6 +122,7 @@ erDiagram
         varchar code UK
         varchar name UK
         text description
+        int maintenance_interval_days
         timestamp created_at
         timestamp updated_at
     }
@@ -129,14 +132,18 @@ erDiagram
         varchar asset_code UK
         varchar name
         int category_id FK
-        varchar category
         int assigned_user_id FK
         varchar location
-        enum status "active | maintenance | broken"
+        enum status "active / maintenance / broken"
         date purchase_date
         varchar warranty
         varchar serial
         text description
+        varchar manufacturer
+        varchar model
+        varchar supplier
+        decimal purchase_price
+        date warranty_expiry_date
         timestamp created_at
         timestamp updated_at
     }
@@ -147,12 +154,14 @@ erDiagram
         int asset_id FK
         int technician_id FK
         varchar title
-        enum maintenance_type "routine | repair | inspection | replacement"
+        enum maintenance_type "routine / repair / inspection / replacement"
         date scheduled_date
         date completed_date
-        enum status "pending | in-progress | done"
+        enum status "pending / in-progress / done"
         decimal cost
         text notes
+        varchar service_provider
+        text result
         timestamp created_at
         timestamp updated_at
     }

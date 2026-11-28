@@ -5,6 +5,7 @@
 - Docker & Docker Compose (để chạy MySQL 8.0 và đồng bộ môi trường nhóm)
 
 ## Kiến trúc & Quy trình nhóm
+- Thiết kế 4 bảng CSDL, thuộc tính và migration: [docs/database-schema.md](./docs/database-schema.md)
 - Sơ đồ triển khai, thành phần & ERD: [docs/architecture.md](./docs/architecture.md)
 - Quy trình nhánh Git & Pull Request: [docs/git-workflow.md](./docs/git-workflow.md)
 
@@ -41,7 +42,13 @@
    ```
    *(Tùy chọn mở thêm phpMyAdmin tại `http://localhost:8080`: `docker compose --profile tools up -d`)*
 
-4. **Khởi tạo lại CSDL & Seed Data từ đầu (khi thay đổi `database/init.sql`)**
-   ```bash
-   docker compose down -v && docker compose up -d
-   ```
+4. **CSDL đã có dữ liệu**
+   Không xóa volume để áp dụng schema mới. Xem [hướng dẫn nâng cấp CSDL](./docs/database-schema.md#csdl-đã-có-schema-cũ) và chạy migration một lần sau khi sao lưu.
+
+## Kiểm tra thiết kế CSDL
+
+```powershell
+python database/tests/verify_schema.py
+```
+
+Cần Python 3 và Docker Desktop. Kiểm tra dùng container MySQL 8.0 tạm và tự dọn dẹp, không truy cập CSDL đang dùng.
