@@ -159,4 +159,8 @@ Có thể dùng `--skip-build` để kiểm tra JAR đã build khi chỉ sửa s
 
 ## 7. Nhánh và Pull Request
 
-Nhánh `feature/tuong-springboot-crud` dựa trên phần CSDL ở `feature/tuong-database-schema`. Khi PR CSDL còn mở, có thể đặt base PR Spring Boot là nhánh CSDL để chỉ xem phần mới. Sau khi CSDL được merge vào develop, chuyển base PR Spring Boot về develop.
+Nhánh cá nhân của Tường là `feature/tuong`, chứa cả phần thiết kế CSDL và API Spring Boot.
+
+Tiếp tục dùng cùng nhánh này cho các nhiệm vụ tiếp theo; không cần tạo tên nhánh mới cho mỗi lần commit hoặc push. Khi gửi Pull Request, chọn base là `develop` và compare là `feature/tuong`.
+
+Nếu PR từ nhánh này đang mở, các commit mới đẩy lên sẽ được thêm vào PR đó. Chỉ merge vào `develop` khi nhóm đã thống nhất.
