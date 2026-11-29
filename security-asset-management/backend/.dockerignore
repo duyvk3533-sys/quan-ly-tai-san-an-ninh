@@ -1,3 +1,5 @@
-node_modules
+target
 .env
-npm-debug.log
+.idea
+.vscode
+scripts

@@ -1,47 +1,66 @@
 # Hệ thống Quản lý Tài sản và Thiết bị An ninh
 
 ## Yêu cầu môi trường
-- Node.js (v18+) hoặc dùng trực tiếp Docker Compose (`--profile fullstack`)
-- Docker & Docker Compose (để chạy MySQL 8.0 và đồng bộ môi trường nhóm)
 
-## Kiến trúc & Quy trình nhóm
-- Sơ đồ triển khai, thành phần & ERD: [docs/architecture.md](./docs/architecture.md)
-- Quy trình nhánh Git & Pull Request: [docs/git-workflow.md](./docs/git-workflow.md)
+- Java 21 và Maven 3.6.3+ cho backend Spring Boot; Node.js 18+ cho frontend React.
+- Docker Desktop và Docker Compose cho MySQL 8.0 hoặc chạy toàn bộ hệ thống.
 
-## Đồng bộ môi trường cho thành viên mới
+## Tài liệu
 
-1. **Sao chép file cấu hình môi trường mẫu**
-   ```bash
-   cd security-asset-management
-   cp .env.example .env
-   cp backend/.env.example backend/.env
-   ```
-   *(Trên Windows PowerShell dùng `Copy-Item .env.example .env` và `Copy-Item backend/.env.example backend/.env`)*
+- [Thiết kế 4 bảng CSDL và migration](docs/database-schema.md)
+- [API CRUD danh mục, tài sản và QR](docs/api-crud.md)
+- [Sơ đồ kiến trúc và ERD](docs/architecture.md)
+- [Quy trình Git và Pull Request](docs/git-workflow.md)
 
-2. **Cách 1 (Khuyến nghị khi dev): Chỉ chạy MySQL bằng Docker + chạy Node local**
-   ```bash
-   docker compose up -d
-   ```
-   Sau đó khởi động Backend & Frontend:
-   ```bash
-   # Terminal 1 - Backend
-   cd backend
-   npm install
-   npm run dev
+## Chạy local
 
-   # Terminal 2 - Frontend
-   cd frontend
-   npm install
-   npm run dev
-   ```
+Từ thư mục `security-asset-management`, tạo cấu hình local nếu chưa có:
 
-3. **Cách 2: Đồng bộ chạy toàn bộ stack bằng Docker (MySQL + Backend + Frontend)**
-   ```bash
-   docker compose --profile fullstack up -d --build
-   ```
-   *(Tùy chọn mở thêm phpMyAdmin tại `http://localhost:8080`: `docker compose --profile tools up -d`)*
+```powershell
+Copy-Item .env.example .env
+Copy-Item backend/.env.example backend/.env
+docker compose up -d mysql
+```
 
-4. **Khởi tạo lại CSDL & Seed Data từ đầu (khi thay đổi `database/init.sql`)**
-   ```bash
-   docker compose down -v && docker compose up -d
-   ```
+Backend Spring Boot tự đọc `.env` của thư mục dự án và `backend/.env`. Điều chỉnh thông tin kết nối nếu MySQL dùng cổng hoặc mật khẩu khác. Nếu CSDL đang dùng schema cũ, áp dụng migration theo [hướng dẫn](docs/database-schema.md#csdl-đã-có-schema-cũ) trước khi gọi API.
+
+Mở terminal cho backend:
+
+```powershell
+cd backend
+mvn spring-boot:run
+```
+
+Mở terminal khác cho frontend:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+API tại `http://localhost:5000/api`, frontend tại `http://localhost:5173`. Backend và Docker đều dùng thư mục `backend/`.
+
+## Chạy toàn bộ bằng Docker
+
+```powershell
+docker compose --profile fullstack up -d --build
+```
+
+phpMyAdmin tùy chọn:
+
+```powershell
+docker compose --profile tools up -d
+```
+
+## Kiểm tra
+
+```powershell
+# Ràng buộc schema và migration
+python database/tests/verify_schema.py
+
+# Build Spring Boot, kiểm tra HTTP CRUD/QR với MySQL thật
+python backend/scripts/verify_api.py
+```
+
+Kiểm tra HTTP cần Java 21, Maven, Python 3 và Docker. Cả hai script dùng container MySQL tạm, không dùng volume hoặc CSDL đang chạy của dự án, và tự dọn dẹp tài nguyên thử nghiệm.
