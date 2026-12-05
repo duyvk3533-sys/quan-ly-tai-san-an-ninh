@@ -29,8 +29,23 @@ public class AssetRepository {
         this.jdbc = jdbc;
     }
 
-    public List<Asset> findAll() {
-        return jdbc.sql(SELECT + " ORDER BY a.created_at DESC, a.id DESC").query(MAPPER).list();
+    public List<Asset> findAll(Integer categoryId, String status) {
+        var sql = new StringBuilder(SELECT).append(" WHERE 1 = 1");
+        if (categoryId != null) {
+            sql.append(" AND a.category_id = :categoryId");
+        }
+        if (status != null) {
+            sql.append(" AND a.status = :status");
+        }
+        sql.append(" ORDER BY a.created_at DESC, a.id DESC");
+        JdbcClient.StatementSpec statement = jdbc.sql(sql.toString());
+        if (categoryId != null) {
+            statement = statement.param("categoryId", categoryId);
+        }
+        if (status != null) {
+            statement = statement.param("status", status);
+        }
+        return statement.query(MAPPER).list();
     }
 
     public Optional<Asset> findById(int id) {

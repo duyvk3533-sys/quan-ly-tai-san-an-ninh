@@ -8,7 +8,8 @@
 ## Tài liệu
 
 - [Thiết kế 4 bảng CSDL và migration](docs/database-schema.md)
-- [API CRUD danh mục, tài sản và QR](docs/api-crud.md)
+- [API CRUD danh mục, tài sản, bộ lọc và QR](docs/api-crud.md)
+- [API Maintenance](docs/maintenance-api.md)
 - [Sơ đồ kiến trúc và ERD](docs/architecture.md)
 - [Quy trình Git và Pull Request](docs/git-workflow.md)
 
@@ -59,7 +60,7 @@ docker compose --profile tools up -d
 # Ràng buộc schema và migration
 python database/tests/verify_schema.py
 
-# Build Spring Boot, kiểm tra HTTP CRUD/QR với MySQL thật
+# Build Spring Boot, kiểm tra CRUD/bộ lọc/QR/Maintenance với MySQL thật
 python backend/scripts/verify_api.py
 ```
 

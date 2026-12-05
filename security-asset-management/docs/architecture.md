@@ -13,7 +13,7 @@ flowchart TB
         Volume["Docker volume mysql_data"]
         Init["database/init.sql<br/>chỉ chạy khi dữ liệu trống"]
     end
-    Browser -->|"HTTP /api/categories, /api/assets"| Backend
+    Browser -->|"HTTP /api/categories, /api/assets, /api/maintenances, /api/qr"| Backend
     Backend -->|"JDBC / prepared statements"| MySQL
     Init -.-> MySQL
     MySQL --- Volume
@@ -27,10 +27,10 @@ Chạy local: Java/Maven cho backend, Node/Vite cho frontend và Docker cho MySQ
 flowchart LR
     Frontend["React / Axios<br/>GET /api/assets"]
     subgraph SpringBoot["backend / com.securityasset"]
-        Controllers["category/CategoryController<br/>asset/AssetController"]
+        Controllers["category/CategoryController<br/>asset/AssetController<br/>maintenance/MaintenanceController<br/>qr/QrCodeController / ScanController"]
         Validation["Request DTO / Bean Validation"]
-        Services["CategoryService / AssetService<br/>transaction và kiểm tra tham chiếu"]
-        Repositories["CategoryRepository / AssetRepository<br/>JdbcClient"]
+        Services["CategoryService / AssetService / MaintenanceService<br/>transaction và kiểm tra tham chiếu"]
+        Repositories["CategoryRepository / AssetRepository / MaintenanceRepository<br/>JdbcClient"]
         Errors["common/ApiExceptionHandler"]
         Cors["config/WebConfig / CORS"]
         Controllers --> Validation
@@ -44,7 +44,7 @@ flowchart LR
     Repositories --> DB
 ```
 
-CRUD hiện có cho Category và Asset. User và Maintenance cung cấp dữ liệu tham chiếu; chưa có API quản lý cho hai bảng này. AssetsPage vẫn dùng dữ liệu local, Dashboard tiếp tục đọc mảng tài sản từ API.
+CRUD hiện có cho Category và Asset, có bộ lọc tài sản. Maintenance có API danh sách, chi tiết và tạo phiếu; User cung cấp dữ liệu tham chiếu. Module QR sinh ảnh theo ID hoặc mã tài sản và tra cứu nội dung mã. AssetsPage vẫn dùng dữ liệu local, Dashboard tiếp tục đọc mảng tài sản từ API.
 
 ---
 

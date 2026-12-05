@@ -561,6 +561,187 @@ class Verification:
                    self.mysql("SELECT COUNT(*) FROM information_schema.TABLES "
                               "WHERE TABLE_SCHEMA='security_asset_db'") == "4")
 
+    def verify_modules(self):
+        """Exercise filters and the initial Maintenance API without touching project data."""
+        token = uuid.uuid4().hex[:8]
+        assets, _ = self.expect("module baseline assets", "GET", "/api/assets")
+        categories, _ = self.expect("module baseline categories", "GET", "/api/categories")
+        history, _ = self.expect("seed maintenance list", "GET", "/api/maintenances")
+        self.check("seed maintenance count and joins", len(history) == 6 and all(
+            {"asset_code", "asset_name", "technician_name"} <= row.keys() for row in history))
+        self.check("maintenance list order", history == sorted(
+            history, key=lambda row: (row["scheduled_date"], row["id"]), reverse=True))
+        self.check("maintenance UTC timestamps", all(
+            is_iso_utc_timestamp(row[field]) for row in history for field in ("created_at", "updated_at")))
+
+        def filtered(path, params, expected):
+            rows, _ = self.expect("filter " + path + " " + str(params), "GET", path + "?" + urlencode(params))
+            self.check("filter rows match expected order", [row["id"] for row in rows] == [row["id"] for row in expected])
+            return rows
+
+        for category in categories:
+            matches = [row for row in assets if row["category_id"] == category["id"]]
+            filtered("/api/assets", {"category_id": category["id"]}, matches)
+            for status in ("active", "maintenance", "broken"):
+                filtered("/api/assets", {"category_id": category["id"], "status": status},
+                         [row for row in matches if row["status"] == status])
+        for status in ("active", "maintenance", "broken"):
+            filtered("/api/assets", {"status": status}, [row for row in assets if row["status"] == status])
+        filtered("/api/assets", {"category_id": 2147483647}, [])
+        filtered("/api/assets", {"category_id": ""}, assets)
+        for query in ("category_id=0", "category_id=-1", "category_id=abc", "category_id=1.5",
+                      "category_id=2147483648", "status=all", "status=ACTIVE", "status="):
+            self.expect("invalid asset filter " + query, "GET", "/api/assets?" + query, status=400)
+
+        def code_png(label, path, expected):
+            status, image, headers = self.request_binary("GET", path, {"Origin": "http://localhost:5173"})
+            self.check(label + " headers", status == 200 and headers.get_content_type() == "image/png"
+                       and "no-store" in headers.get("Cache-Control", "")
+                       and headers.get("Access-Control-Allow-Origin") == "http://localhost:5173")
+            self.check(label + " canonical decoded data", self.decode_qr(image) == expected)
+
+        code_png("QR by code path", "/api/qr/cam-001", "CAM-001")
+        code_png("QR by code query", "/api/qr?" + urlencode({"assetCode": "cam-001"}), "CAM-001")
+        for path, status in (("/api/qr/MISSING-" + token, 404), ("/api/qr", 400),
+                             ("/api/qr?assetCode=", 400), ("/api/qr/" + "x" * 51, 400)):
+            self.expect_qr_error("QR code lookup error " + path, path, status)
+
+        special_code = "MODULE/ĐẶC ?#%+" + token
+        special, _ = self.expect("create QR query special-code asset", "POST", "/api/assets",
+            {"asset_code": special_code, "name": "QR special code", "category_id": categories[0]["id"]}, 201)
+        code_png("QR code query with reserved Unicode data",
+                 "/api/qr?" + urlencode({"assetCode": special_code.lower()}), special_code)
+        self.expect("delete special-code QR test asset", "DELETE", "/api/assets/" + str(special["id"]), status=204)
+
+        original_category = assets[0]["category_id"]
+        new_category = next(row["id"] for row in categories if row["id"] != original_category)
+        asset_body = {"asset_code": "MODULE-" + token, "name": "Module asset",
+                      "category_id": original_category, "status": "active"}
+        asset, _ = self.expect("create module test asset", "POST", "/api/assets", asset_body, 201)
+        asset_path = "/api/assets/" + str(asset["id"])
+        update = {**asset_body, "category_id": new_category, "status": "broken"}
+        asset, _ = self.expect("PUT changes category and status", "PUT", asset_path, update)
+        rows, _ = self.expect("updated asset appears in combined filter", "GET",
+                             "/api/assets?" + urlencode({"category_id": new_category, "status": "broken"}))
+        self.check("updated filter contains asset and only matching rows",
+                   any(row["id"] == asset["id"] for row in rows)
+                   and all(row["category_id"] == new_category and row["status"] == "broken" for row in rows))
+        rows, _ = self.expect("old category filter after PUT", "GET",
+                             "/api/assets?" + urlencode({"category_id": original_category, "status": "active"}))
+        self.check("PUT removes asset from old filter", all(row["id"] != asset["id"] for row in rows))
+        scanned, _ = self.expect("scan reflects updated asset", "GET", "/api/scan/" + update["asset_code"])
+        self.check("scan category status and QR are current", scanned["category_id"] == new_category
+                   and scanned["status"] == "broken" and scanned["qr_data"] == update["asset_code"])
+        unchanged, _ = self.expect("no-op PUT still succeeds", "PUT", asset_path, update)
+        self.check("no-op PUT keeps identity", unchanged["id"] == asset["id"])
+        for change, status in (({"category_id": 2147483647}, 400),
+                               ({"purchase_price": -1}, 400), ({"asset_code": "CAM-001"}, 409)):
+            self.expect("rejected PUT module asset", "PUT", asset_path, {**update, **change}, status)
+        current, _ = self.expect("asset after rejected module updates", "GET", asset_path)
+        self.check("rejected PUT preserves asset state", all(current[field] == asset[field]
+                   for field in ("asset_code", "name", "category_id", "status")))
+        code_png("QR after category status update", "/api/qr/" + update["asset_code"], update["asset_code"])
+
+        for status in ("pending", "in-progress", "done"):
+            filtered("/api/maintenances", {"status": status}, [row for row in history if row["status"] == status])
+        first_asset_id = history[0]["asset_id"]
+        filtered("/api/maintenances", {"asset_id": first_asset_id},
+                 [row for row in history if row["asset_id"] == first_asset_id])
+        filtered("/api/maintenances", {"asset_id": first_asset_id, "status": "done"},
+                 [row for row in history if row["asset_id"] == first_asset_id and row["status"] == "done"])
+        filtered("/api/maintenances", {"asset_id": 2147483647}, [])
+        filtered("/api/maintenances", {"asset_id": ""}, history)
+        for query in ("asset_id=0", "asset_id=-1", "asset_id=abc", "asset_id=1.5",
+                      "asset_id=2147483648", "status=active", "status="):
+            self.expect("invalid maintenance filter " + query, "GET", "/api/maintenances?" + query, status=400)
+        detail, _ = self.expect("seed maintenance detail", "GET", "/api/maintenances/" + str(history[0]["id"]))
+        self.check("maintenance detail matches list", detail == history[0])
+        for invalid_id in ("0", "-1", "abc", "2147483648"):
+            self.expect("invalid maintenance path " + invalid_id, "GET", "/api/maintenances/" + invalid_id, status=400)
+        self.expect("missing maintenance detail", "GET", "/api/maintenances/2147483647", status=404)
+
+        technician_id = int(self.mysql("SELECT id FROM users WHERE username='tech_nguyena'"))
+        technician_name = self.mysql("SELECT full_name FROM users WHERE username='tech_nguyena'")
+        staff_id = int(self.mysql("SELECT id FROM users WHERE username='staff_guard1'"))
+        admin_id = int(self.mysql("SELECT id FROM users WHERE username='admin'"))
+        inactive_username = "inactive_" + token
+        self.mysql("INSERT INTO users (username,full_name,email,password_hash,role,is_active) VALUES "
+                   "('" + inactive_username + "','Inactive technician','" + inactive_username
+                   + "@test.local','test-hash','technician',FALSE)")
+        inactive_id = int(self.mysql("SELECT id FROM users WHERE username='" + inactive_username + "'"))
+
+        request = {"maintenance_code": "MODULE-MNT-" + token, "asset_id": asset["id"],
+                   "title": "Maintenance O'Brien '; DROP TABLE assets; --", "scheduled_date": "2026-12-02"}
+        maintenance, headers = self.expect("create unassigned maintenance", "POST", "/api/maintenances", request, 201)
+        maintenance_path = "/api/maintenances/" + str(maintenance["id"])
+        self.check("maintenance Location header", urlparse(headers.get("Location", "")).path == maintenance_path)
+        self.check("maintenance defaults", maintenance["status"] == "pending"
+                   and maintenance["maintenance_type"] == "routine" and maintenance["cost"] == 0
+                   and maintenance["technician_id"] is None and maintenance["technician_name"] is None)
+        self.check("maintenance joined asset and text", maintenance["asset_code"] == asset["asset_code"]
+                   and maintenance["asset_name"] == asset["name"] and maintenance["title"] == request["title"])
+        self.check("new maintenance UTC timestamps", all(is_iso_utc_timestamp(maintenance[field])
+                   for field in ("created_at", "updated_at")))
+        self.expect("duplicate maintenance code case insensitive", "POST", "/api/maintenances",
+                    {**request, "maintenance_code": request["maintenance_code"].lower()}, 409)
+        self.expect("duplicate maintenance code after strip", "POST", "/api/maintenances",
+                    {**request, "maintenance_code": "  " + request["maintenance_code"] + "  "}, 409)
+
+        invalid_requests = [
+            ("blank code", {"maintenance_code": " \t\n"}),
+            ("long code", {"maintenance_code": "x" * 51}),
+            ("blank title", {"title": " \t\n"}), ("long title", {"title": "x" * 256}),
+            ("missing asset", {"asset_id": 2147483647}), ("negative asset", {"asset_id": -1}),
+            ("fractional asset", {"asset_id": 1.5}),
+            ("missing technician", {"technician_id": 2147483647}),
+            ("negative technician", {"technician_id": -1}), ("fractional technician", {"technician_id": 1.5}),
+            ("staff role", {"technician_id": staff_id}), ("admin role", {"technician_id": admin_id}),
+            ("inactive technician", {"technician_id": inactive_id}),
+            ("invalid type", {"maintenance_type": "invalid"}), ("invalid status", {"status": "active"}),
+            ("missing date", {"scheduled_date": None}), ("invalid date", {"scheduled_date": "2026-02-30"}),
+            ("done without date", {"status": "done"}), ("pending with date", {"completed_date": "2026-12-02"}),
+            ("negative cost", {"cost": -1}), ("cost precision", {"cost": 1.234}),
+            ("cost overflow", {"cost": 10000000000000}),
+            ("long notes", {"notes": "x" * 16001}), ("long result", {"result": "x" * 16001}),
+            ("long provider", {"service_provider": "x" * 151}),
+            ("unknown field", {"unexpected_field": True}), ("readonly id", {"id": 42}),
+            ("readonly asset code", {"asset_code": "FORGED"}), ("readonly technician name", {"technician_name": "FORGED"}),
+        ]
+        for label, change in invalid_requests:
+            self.expect("invalid maintenance " + label, "POST", "/api/maintenances", {**request, **change}, 400)
+        self.expect("missing required maintenance fields", "POST", "/api/maintenances", {}, 400)
+
+        completed, _ = self.expect("create completed maintenance before planned date", "POST", "/api/maintenances",
+            {**request, "maintenance_code": "MODULE-DONE-" + token, "technician_id": technician_id,
+             "status": "done", "maintenance_type": "repair", "completed_date": "2026-12-01",
+             "cost": 123.45, "notes": "Checked", "result": "Repaired", "service_provider": "Internal team"}, 201)
+        self.check("completed maintenance technician and cost", completed["technician_name"] == technician_name
+                   and Decimal(str(completed["cost"])) == Decimal("123.45") and completed["result"] == "Repaired")
+        progress, _ = self.expect("create in-progress replacement maintenance", "POST", "/api/maintenances",
+            {**request, "maintenance_code": "MODULE-PROGRESS-" + token, "maintenance_type": "replacement",
+             "status": "in-progress"}, 201)
+        inspection, _ = self.expect("create inspection maintenance", "POST", "/api/maintenances",
+            {**request, "maintenance_code": "MODULE-INSPECT-" + token, "maintenance_type": "inspection"}, 201)
+        own_history = sorted([maintenance, completed, progress, inspection],
+                             key=lambda row: (row["scheduled_date"], row["id"]), reverse=True)
+        filtered("/api/maintenances", {"asset_id": asset["id"]}, own_history)
+        filtered("/api/maintenances", {"asset_id": asset["id"], "status": "done"}, [completed])
+        self.expect("new maintenance protects asset from delete", "DELETE", asset_path, status=409)
+        kept, _ = self.expect("maintenance remains after blocked asset deletion", "GET", maintenance_path)
+        self.check("blocked DELETE keeps maintenance", kept == maintenance)
+        current, _ = self.expect("asset status after maintenance creation", "GET", asset_path)
+        self.check("maintenance does not auto-change asset status", current["status"] == "broken")
+        self.check("only valid maintenance rows inserted", self.mysql(
+            "SELECT COUNT(*) FROM maintenances WHERE asset_id=" + str(asset["id"])) == "4")
+        self.mysql("DELETE FROM maintenances WHERE asset_id=" + str(asset["id"]))
+        self.expect("delete asset after test history cleanup", "DELETE", asset_path, status=204)
+        self.expect_qr_error("deleted module asset QR by code", "/api/qr/" + update["asset_code"], 404)
+        self.mysql("DELETE FROM users WHERE id=" + str(inactive_id))
+        self.check("seed maintenance and users preserved", self.mysql("SELECT COUNT(*) FROM maintenances") == "6"
+                   and self.mysql("SELECT COUNT(*) FROM users") == "5")
+        final_assets, _ = self.expect("final module asset list", "GET", "/api/assets")
+        self.check("module tests clean their assets", len(final_assets) == 15)
+
     def show_log_tail(self):
         if self.log_handle:
             self.log_handle.flush()
@@ -607,6 +788,7 @@ def main():
             verification.start_database()
             verification.start_application()
             verification.verify()
+            verification.verify_modules()
             print(f"All {verification.count} HTTP/API checks passed.", flush=True)
         except BaseException:
             verification.show_log_tail()

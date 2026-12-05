@@ -1,4 +1,4 @@
-# API danh mục, tài sản và QR
+# API danh mục, tài sản, QR và bảo trì
 
 Backend: `backend/`, Java 21, Spring Boot 4.0.10, Spring MVC và Spring JDBC. Luồng xử lý: Controller → Service → Repository → MySQL. Các model và request dùng Java record; SQL dùng tham số bind. Schema được quản lý bằng SQL hiện có, backend không tự chạy seed hoặc migration.
 
@@ -23,10 +23,34 @@ Base URL mặc định: `http://localhost:5000/api`.
 | GET | /assets/{id}/qr | 200, ảnh QR PNG |
 | GET | /scan/{assetCode} | 200, tra cứu tài sản theo nội dung QR |
 | GET | /scan?assetCode=... | 200, hỗ trợ cả mã có ký tự đặc biệt |
+| GET | /qr/{assetCode} | 200, ảnh QR theo mã tài sản |
+| GET | /qr?assetCode=... | 200, ảnh QR hỗ trợ mã có ký tự đặc biệt |
+| GET | /maintenances | 200, danh sách phiếu bảo trì |
+| GET | /maintenances/{id} | 200, chi tiết phiếu |
+| POST | /maintenances | 201, tạo phiếu và header Location |
 
 ID là số nguyên dương. Chi tiết/cập nhật/xóa ID không tồn tại trả 404. Danh sách chưa phân trang; assets sắp xếp theo created_at giảm dần rồi id giảm dần; categories theo id tăng dần.
 
 POST và PUT nhận `Content-Type: application/json`. PUT là cập nhật đầy đủ: phải gửi lại các trường bắt buộc; trường tùy chọn bỏ qua được ghi NULL, riêng status bỏ qua hoặc NULL trở về active. Không gửi id, category (tên hiển thị), qr_data, qr_code_url, created_at, updated_at hoặc trường không nằm trong request; trường JSON không xác định trả 400.
+
+### Lọc danh sách tài sản
+
+`GET /api/assets` hỗ trợ các query parameter tùy chọn:
+
+| Tham số | Giá trị |
+| --- | --- |
+| category_id | ID danh mục, số nguyên dương |
+| status | active, maintenance hoặc broken |
+
+Truyền cả hai sẽ lọc theo điều kiện **AND**. Không truyền bộ lọc trả danh sách như trước, giữ thứ tự created_at giảm dần rồi id giảm dần và các trường QR. Danh mục không tồn tại trả mảng rỗng, tham số sai trả 400. Bỏ tham số status khi muốn xem mọi trạng thái. category_id để trống được hiểu là không lọc danh mục; status để trống trả 400.
+
+```text
+GET /api/assets?category_id=1
+GET /api/assets?status=maintenance
+GET /api/assets?category_id=1&status=active
+```
+
+PUT /assets/{id} tiếp tục là cập nhật đầy đủ: các trường tùy chọn bỏ qua được ghi NULL, status mặc định active. Đổi danh mục/trạng thái được phản ánh ngay ở danh sách lọc và API scan; đổi asset_code cập nhật dữ liệu QR. Mã trùng trả 409 và không ghi đè bản ghi. DELETE thành công trả 204; tài sản có phiếu bảo trì trả 409 để giữ lịch sử.
 
 ## 2. Danh mục
 
@@ -96,7 +120,7 @@ Mọi response tài sản (kể cả tài sản mẫu đã có) tự có:
 
 - Nội dung QR là mã tài sản chuẩn đang lưu trong MySQL. Không cần nhập qr_data khi tạo tài sản; hai trường QR chỉ dùng cho response.
 - Không lưu thêm cột hoặc file ảnh trùng với asset_code; ảnh được tạo trực tiếp từ mã hiện tại bằng [ZXing QRCodeWriter](https://zxing.github.io/zxing/apidocs/com/google/zxing/qrcode/QRCodeWriter.html) và Java ImageIO.
-- `GET /api/assets/{id}/qr` trả ảnh PNG 320×320, UTF-8, có vùng trắng quanh mã và mức sửa lỗi M. Header `Cache-Control: no-store` bảo đảm URL ảnh giữ nguyên theo ID nhưng nội dung phản ánh mã hiện tại.
+- `GET /api/assets/{id}/qr`, `GET /api/qr/{assetCode}` và `GET /api/qr?assetCode=...` trả ảnh PNG 320×320, UTF-8, có vùng trắng quanh mã và mức sửa lỗi M. Header `Cache-Control: no-store` bảo đảm URL ảnh giữ nguyên theo ID nhưng nội dung phản ánh mã hiện tại.
 - `qr_code_url` là đường dẫn tương đối theo **origin backend**. Ví dụ ghép với `http://localhost:5000`, không ghép với origin Vite `:5173`.
 - Giải mã ảnh để nhận asset_code rồi gọi `GET /api/scan/CAM-001`. Endpoint `GET /scan/CAM-001` ngoài tiền tố /api cũng được hỗ trợ.
 - Với mã có dấu cách, tiếng Việt hoặc ký tự đặc biệt, nên dùng `GET /api/scan?assetCode=...` và để HTTP client encode giá trị query. Alias `GET /scan?assetCode=...` cũng được hỗ trợ. Cách này giữ nguyên mã có dấu `/`, không phụ thuộc việc server chấp nhận slash trong path.
@@ -110,6 +134,7 @@ Ví dụ PowerShell:
 Invoke-RestMethod -Uri 'http://localhost:5000/api/scan/CAM-001'
 Invoke-RestMethod -Uri 'http://localhost:5000/scan/CAM-001'
 Invoke-WebRequest -Uri 'http://localhost:5000/api/assets/1/qr' -OutFile 'CAM-001-qr.png'
+Invoke-WebRequest -Uri 'http://localhost:5000/api/qr/CAM-001' -OutFile 'CAM-001-qr-by-code.png'
 ```
 
 Frontend Axios sau khi giải mã ảnh có thể dùng:
@@ -163,7 +188,7 @@ Danh mục đang có tài sản không được xóa (409). Tài sản đã có 
 | DB_PASS | MYSQL_ROOT_PASSWORD hoặc rootpassword |
 | CORS_ALLOWED_ORIGINS | http://localhost:5173,http://127.0.0.1:5173 |
 
-CORS áp dụng /api/**, /scan và /scan/**, hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User/Maintenance. Trang Assets hiện còn dùng dữ liệu local; kết nối CRUD giao diện là đầu việc tiếp theo.
+CORS áp dụng /api/**, /scan và /scan/**, hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User. API Maintenance hỗ trợ GET/POST; xem [hợp đồng Maintenance](maintenance-api.md). Trang Assets hiện còn dùng dữ liệu local; kết nối CRUD giao diện là đầu việc tiếp theo.
 
 Ví dụ PowerShell tạo danh mục rồi tạo tài sản thuộc danh mục đó:
 
@@ -195,7 +220,7 @@ Từ security-asset-management:
 python backend/scripts/verify_api.py
 ```
 
-Script build JAR, tạo MySQL 8.0 tạm trên cổng ngẫu nhiên tại 127.0.0.1, chạy Spring Boot trên cổng riêng và kiểm tra HTTP thật. Nó dùng database/init.sql để khởi tạo đúng schema, không dùng CSDL/volume dự án, và tự dừng tiến trình Java cùng container thử nghiệm. Các ảnh QR nhận qua HTTP được giải mã lại bằng helper Java `backend/scripts/DecodeQr.java` để kiểm tra nội dung thực tế; script không cần thêm thư viện Python.
+Script kiểm tra CRUD, bộ lọc, QR và Maintenance. Nó build JAR, tạo MySQL 8.0 tạm trên cổng ngẫu nhiên tại 127.0.0.1, chạy Spring Boot trên cổng riêng và kiểm tra HTTP thật. Nó dùng database/init.sql để khởi tạo đúng schema, không dùng CSDL/volume dự án, và tự dừng tiến trình Java cùng container thử nghiệm. Các ảnh QR nhận qua HTTP được giải mã lại bằng helper Java `backend/scripts/DecodeQr.java` để kiểm tra nội dung thực tế; script không cần thêm thư viện Python.
 
 Có thể dùng `--skip-build` để kiểm tra JAR đã build khi chỉ sửa script kiểm tra.
 

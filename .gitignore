@@ -37,3 +37,7 @@ target/
 .classpath
 .project
 .settings/
+
+# Python verification artifacts
+__pycache__/
+*.pyc
