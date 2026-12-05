@@ -1,14 +1,10 @@
 package com.securityasset.asset;
 
-import com.securityasset.qr.QrCodeService;
 import java.net.URI;
 import java.util.List;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
-import org.springframework.http.CacheControl;
-import org.springframework.http.ContentDisposition;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
+import jakarta.validation.constraints.Pattern;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,32 +12,21 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/assets")
 public class AssetController {
     private final AssetService service;
-    private final QrCodeService qrCodes;
-
-    public AssetController(AssetService service, QrCodeService qrCodes) {
+    public AssetController(AssetService service) {
         this.service = service;
-        this.qrCodes = qrCodes;
     }
 
     @GetMapping
-    public List<Asset> list() {
-        return service.list();
+    public List<Asset> list(
+            @RequestParam(name = "category_id", required = false) @Positive Integer categoryId,
+            @RequestParam(name = "status", required = false)
+            @Pattern(regexp = "active|maintenance|broken") String status) {
+        return service.list(categoryId, status);
     }
 
     @GetMapping("/{id}")
     public Asset get(@PathVariable @Positive int id) {
         return service.get(id);
-    }
-
-    @GetMapping("/{id}/qr")
-    public ResponseEntity<byte[]> qr(@PathVariable @Positive int id) {
-        Asset asset = service.get(id);
-        return ResponseEntity.ok()
-                .contentType(MediaType.IMAGE_PNG)
-                .cacheControl(CacheControl.noStore())
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline()
-                        .filename("asset-" + id + "-qr.png").build().toString())
-                .body(qrCodes.png(asset.qrData()));
     }
 
     @PostMapping

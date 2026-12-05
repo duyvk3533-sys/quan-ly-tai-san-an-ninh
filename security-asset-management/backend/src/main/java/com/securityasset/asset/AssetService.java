@@ -18,8 +18,8 @@ public class AssetService {
         this.categories = categories;
     }
 
-    public List<Asset> list() {
-        return repository.findAll();
+    public List<Asset> list(Integer categoryId, String status) {
+        return repository.findAll(categoryId, status);
     }
 
     public Asset get(int id) {
