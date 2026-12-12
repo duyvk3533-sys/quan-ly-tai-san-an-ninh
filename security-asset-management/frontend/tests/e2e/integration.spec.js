@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { test, expect } from '@playwright/test';
 
@@ -362,4 +363,176 @@ test('Simulated camera decodes frames containing a real backend QR image', async
   await expect(page.getByRole('region', { name: 'Kết quả tra cứu' })).toContainText('CAM-001');
   await page.getByRole('button', { name: 'Tắt camera', exact: true }).click();
   expect(await page.evaluate(() => window.__e2eCameraTracks.every((track) => track.readyState === 'ended'))).toBe(true);
+  await page.getByRole('button', { name: 'Bật camera', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Tắt camera', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Quản lý Tài sản', exact: true }).click();
+  expect(await page.evaluate(() => window.__e2eCameraTracks.every((track) => track.readyState === 'ended'))).toBe(true);
+});
+
+test('QR downloads a PNG, reports download errors and prints the matching safe asset label', async ({ page, request }) => {
+  const item = await asset(request, {
+    asset_code: 'QR/<&"\'-' + randomUUID().slice(0, 8),
+    name: '<img src=x onerror="window.__qrUnsafe=1">',
+    location: 'Phòng in QR',
+  });
+  await page.addInitScript(() => {
+    window.__qrPrintCount = 0;
+    window.print = () => { window.__qrPrintCount += 1; };
+  });
+  await page.goto('/assets?asset_id=' + item.id);
+  const detail = page.getByRole('region', { name: 'Chi tiết tài sản', exact: true });
+  await expect(detail).toContainText(item.asset_code);
+  const downloaded = page.waitForEvent('download');
+  await detail.getByRole('button', { name: 'Tải ảnh QR', exact: true }).click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toBe('asset-' + item.id + '.png');
+  const image = await readFile(await download.path());
+  expect(image.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+
+  const qrPath = (url) => url.pathname === '/api/qr' && url.searchParams.get('assetCode') === item.asset_code;
+  await page.route(qrPath, (route) => route.fulfill({
+    status: 404, contentType: 'application/json',
+    body: JSON.stringify({ status: 404, message: 'Tài sản không còn tồn tại.' }),
+  }));
+  await detail.getByRole('button', { name: 'Tải ảnh QR', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Tài sản không còn tồn tại.');
+  await page.unroute(qrPath);
+
+  await page.goto('/scan');
+  await page.getByLabel('Ảnh QR', { exact: true }).setInputFiles({
+    name: 'downloaded-label-with-arbitrary-name.png', mimeType: 'image/png', buffer: image,
+  });
+  const result = page.getByRole('region', { name: 'Kết quả tra cứu', exact: true });
+  await expect(result).toContainText(item.asset_code);
+  await result.getByRole('link', { name: 'Xem chi tiết tài sản', exact: true }).click();
+  await page.getByRole('region', { name: 'Chi tiết tài sản', exact: true })
+    .getByRole('link', { name: 'In mã QR', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp('/assets/' + item.id + '/qr/print$'));
+  await expect(page.getByRole('heading', { name: 'In mã QR', exact: true, level: 1 })).toBeVisible();
+  await expect(page.getByText(item.asset_code, { exact: true })).toBeVisible();
+  await expect(page.getByText(item.name, { exact: true })).toBeVisible();
+  const printedImage = page.getByRole('img', { name: 'Mã QR của ' + item.asset_code, exact: true });
+  await expect(printedImage).toBeVisible();
+  await expect.poll(() => printedImage.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
+  expect(await page.evaluate(() => window.__qrUnsafe)).toBeUndefined();
+  expect(await page.evaluate(() => window.__qrPrintCount)).toBe(0);
+  const printButton = page.getByRole('button', { name: 'In tem QR', exact: true });
+  await expect(printButton).toBeEnabled();
+  await printButton.click();
+  expect(await page.evaluate(() => window.__qrPrintCount)).toBe(1);
+  await page.screenshot({ path: 'test-results/e2e/qr-print-screen.png', fullPage: true });
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByRole('navigation', { name: 'Điều hướng chính' })).toBeHidden();
+  await expect(printButton).toBeHidden();
+  const printedLabelContainer = page.getByRole('region', { name: 'Tem QR tài sản', exact: true });
+  await expect(printedLabelContainer).toHaveCSS('box-shadow', 'none');
+  await expect(printedLabelContainer).toHaveCSS('padding', '0px');
+  await expect(printedLabelContainer).toHaveCSS('border-radius', '0px');
+  await expect(printedImage).toBeVisible();
+  await page.screenshot({ path: 'test-results/e2e/qr-print-paper.png', fullPage: true });
+  await page.emulateMedia({ media: 'screen' });
+});
+
+async function expectReport(page, assets, categories, maintenances) {
+  const totals = page.getByRole('region', { name: 'Tổng hợp tài sản', exact: true });
+  for (const [label, value] of [
+    ['Tổng tài sản', assets.length],
+    ['Đang hoạt động', assets.filter((item) => item.status === 'active').length],
+    ['Đang bảo trì', assets.filter((item) => item.status === 'maintenance').length],
+    ['Hỏng', assets.filter((item) => item.status === 'broken').length],
+  ]) {
+    await expect(totals.locator('.stat-card').filter({ has: page.getByText(label, { exact: true }) }).locator('strong')).toHaveText(String(value));
+  }
+  const groups = page.getByRole('region', { name: 'Thống kê tài sản theo danh mục', exact: true });
+  await expect(groups.locator('tbody tr')).toHaveCount(categories.length);
+  for (const category of categories) {
+    const items = assets.filter((item) => item.category_id === category.id);
+    const row = groups.locator('tbody tr').filter({ has: page.getByRole('cell', { name: category.name, exact: true }) });
+    await expect(row.getByRole('cell')).toHaveText([
+      category.name, String(items.length),
+      ...['active', 'maintenance', 'broken'].map((status) => String(items.filter((item) => item.status === status).length)),
+    ]);
+  }
+  const selectedIds = new Set(assets.map((item) => item.id));
+  const maintenanceItems = maintenances.filter((item) => selectedIds.has(item.asset_id));
+  const maintenance = page.getByRole('region', { name: 'Thống kê phiếu bảo trì', exact: true });
+  for (const [status, label] of [['pending', 'Chờ xử lý'], ['in-progress', 'Đang xử lý'], ['done', 'Hoàn tất']]) {
+    await expect(maintenance.locator('.report-maintenance-card')
+      .filter({ has: page.getByText(label, { exact: true }) }).locator('strong'))
+      .toHaveText(String(maintenanceItems.filter((item) => item.status === status).length));
+  }
+  await expect(maintenance.locator('.panel-header strong')).toHaveText(String(maintenanceItems.length));
+}
+
+test('Reports show real snapshot totals and keep asset and maintenance filters consistent', async ({ page, request }) => {
+  const first = await category(request);
+  const second = await category(request);
+  const active = await asset(request, { category_id: first.id, status: 'active' });
+  const broken = await asset(request, { category_id: first.id, status: 'broken' });
+  const outside = await asset(request, { category_id: second.id, status: 'broken' });
+  for (const [item, status] of [[active, 'pending'], [broken, 'done'], [outside, 'in-progress']]) {
+    await json(await request.post('/api/maintenances', { data: {
+      maintenance_code: unique('E2E-REPORT'), asset_id: item.id, title: 'Đối chiếu báo cáo',
+      scheduled_date: '2026-12-15', status, completed_date: status === 'done' ? '2026-12-14' : null,
+    } }), 201);
+  }
+  const assets = await json(await request.get('/api/assets'));
+  const categories = await json(await request.get('/api/categories'));
+  const maintenances = await json(await request.get('/api/maintenances'));
+  await page.goto('/reports');
+  await expect(page.getByRole('heading', { name: 'Báo cáo', level: 1, exact: true })).toBeVisible();
+  await expectReport(page, assets, categories, maintenances);
+  await page.screenshot({ path: 'test-results/e2e/reports-healthy.png', fullPage: true });
+
+  await page.getByRole('combobox', { name: 'Danh mục báo cáo', exact: true }).selectOption(String(first.id));
+  await expectReport(page, assets.filter((item) => item.category_id === first.id), [first], maintenances);
+  const filteredResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/assets' && url.searchParams.get('category_id') === String(first.id) &&
+      url.searchParams.get('status') === 'broken';
+  });
+  await page.getByRole('combobox', { name: 'Trạng thái tài sản báo cáo', exact: true }).selectOption('broken');
+  expect((await filteredResponse).status()).toBe(200);
+  await expectReport(page, [broken], [first], maintenances);
+  await page.getByRole('combobox', { name: 'Trạng thái tài sản báo cáo', exact: true }).selectOption('maintenance');
+  await expect(page.getByText('Không có tài sản phù hợp bộ lọc.', { exact: true })).toBeVisible();
+  await expectReport(page, [], [first], maintenances);
+
+  await page.getByRole('combobox', { name: 'Danh mục báo cáo', exact: true }).selectOption('');
+  await page.getByRole('combobox', { name: 'Trạng thái tài sản báo cáo', exact: true }).selectOption('');
+  await expectReport(page, assets, categories, maintenances);
+});
+
+test('Reports hide partial data on API failure and retry with real data', async ({ page, request }) => {
+  let failing = true;
+  await page.route('**/api/maintenances', (route) => failing ? route.fulfill({
+    status: 503, contentType: 'application/json',
+    body: JSON.stringify({ status: 503, message: 'Bảo trì tạm thời không khả dụng.' }),
+  }) : route.continue());
+  await page.goto('/reports');
+  await expect(page.getByRole('alert')).toContainText('Bảo trì tạm thời không khả dụng.');
+  await expect(page.getByRole('region', { name: 'Tổng hợp tài sản', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Thống kê phiếu bảo trì', exact: true })).toHaveCount(0);
+  const assets = await json(await request.get('/api/assets'));
+  const categories = await json(await request.get('/api/categories'));
+  const maintenances = await json(await request.get('/api/maintenances'));
+  failing = false;
+  await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await expectReport(page, assets, categories, maintenances);
+});
+
+test('Denied camera access shows an error and manual lookup still uses the real scan API', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw new DOMException('Camera permission denied for test', 'NotAllowedError');
+    };
+  });
+  await page.goto('/scan');
+  await page.getByRole('button', { name: 'Bật camera', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Không thể mở camera');
+  await expect(page.getByRole('button', { name: 'Bật camera', exact: true })).toBeEnabled();
+  await expect(page.getByRole('region', { name: 'Kết quả tra cứu', exact: true })).toHaveCount(0);
+  await page.getByLabel('Mã tài sản', { exact: true }).fill('CAM-001');
+  await page.getByRole('button', { name: 'Tra cứu', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Kết quả tra cứu', exact: true })).toContainText('CAM-001');
 });

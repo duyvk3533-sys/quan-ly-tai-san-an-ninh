@@ -1,3 +1,4 @@
+import AssetQrActions from '../components/AssetQrActions';
 import useDialogFocus from '../hooks/useDialogFocus';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -97,7 +98,7 @@ export default function AssetsPage() {
   return <div className="asset-page">
     <section className="panel"><div className="panel-header"><h2>Quản lý tài sản</h2>
       <button className="primary-button" onClick={() => edit(null)} disabled={busy || !categories.length}>+ Thêm tài sản</button></div>
-      {categoryError && <p role="alert" className="feedback feedback-error">{categoryError}</p>}
+      {categoryError && <div role="alert" className="feedback feedback-error">{categoryError} <button type="button" onClick={() => setRefresh((v) => v + 1)}>Tải lại danh mục</button></div>}
       {error && <div role="alert" className="feedback feedback-error">{error} <button onClick={() => setRefresh((v) => v + 1)}>Thử lại</button></div>}
       {notice && <p role="status" className="feedback feedback-success">{notice}</p>}
       <div className="filter-row">
@@ -131,7 +132,7 @@ export default function AssetsPage() {
       <div className="qr-section">{qrError ? <p role="alert">Không tải được ảnh QR. Vui lòng thử lại.</p> :
         <img className="asset-qr" src={apiUrl(selected.qr_code_url) + '?v=' + encodeURIComponent(selected.updated_at)} alt={'Mã QR của ' + selected.asset_code} onError={() => setQrError(true)} />}
         <div><p>Nội dung QR: <strong>{selected.qr_data}</strong></p>
-          <a className="secondary-button" href={apiUrl(selected.qr_code_url)} download={'asset-' + selected.id + '.png'}>Tải ảnh QR</a>
+          <AssetQrActions asset={selected} />
           <p><Link to={'/scan?assetCode=' + encodeURIComponent(selected.asset_code)}>Tra cứu mã này</Link></p>
         </div></div>
     </section>}
