@@ -43,6 +43,8 @@ services:
     build:
       context: ./frontend
     container_name: security_asset_frontend
+    environment:
+      API_PROXY_TARGET: http://backend:5000
     restart: unless-stopped
     profiles: ["fullstack"]
     depends_on:

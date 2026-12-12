@@ -1,0 +1,365 @@
+import { randomUUID } from 'node:crypto';
+import { test, expect } from '@playwright/test';
+
+const unique = (prefix) => prefix + '-' + randomUUID().slice(0, 8);
+const rowFor = (page, code) => page.locator('tbody tr').filter({ hasText: code });
+const apiPath = (response) => new URL(response.url()).pathname;
+async function json(response, status = 200) {
+  expect(response.status(), await response.text()).toBe(status);
+  return response.json();
+}
+async function category(request) {
+  const code = unique('E2E-CAT');
+  return json(await request.post('/api/categories', {
+    data: { code, name: code, description: 'Danh mục kiểm thử riêng', maintenance_interval_days: 90 },
+  }), 201);
+}
+async function asset(request, values = {}) {
+  const categories = await json(await request.get('/api/categories'));
+  return json(await request.post('/api/assets', { data: {
+    asset_code: unique('E2E-ASSET'), name: 'Thiết bị kiểm thử',
+    category_id: categories.find((item) => item.code === 'CAM').id,
+    status: 'active', ...values,
+  } }), 201);
+}
+async function saveAsset(page) {
+  const response = page.waitForResponse((r) => apiPath(r).startsWith('/api/assets') && ['POST', 'PUT'].includes(r.request().method()));
+  await page.getByRole('dialog').getByRole('button', { name: 'Lưu tài sản', exact: true }).click();
+  return response;
+}
+
+test('Dashboard shows totals calculated from the real asset API', async ({ page, request }) => {
+  const assets = await json(await request.get('/api/assets'));
+  await page.goto('/');
+  for (const [label, value] of [
+    ['Tổng tài sản', assets.length],
+    ['Đang hoạt động', assets.filter((item) => item.status === 'active').length],
+    ['Bảo trì', assets.filter((item) => item.status === 'maintenance').length],
+    ['Hỏng', assets.filter((item) => item.status === 'broken').length],
+  ]) {
+    await expect(page.locator('.stat-card').filter({ has: page.locator('span', { hasText: label }) }).locator('strong')).toHaveText(String(value));
+  }
+  await expect(page.locator('tbody tr')).toHaveCount(Math.min(10, assets.length));
+});
+
+test('Category create, update, duplicate rejection and delete persist through reload', async ({ page, request }) => {
+  const code = unique('E2E-CAT-UI');
+  await page.goto('/categories');
+  await page.getByRole('button', { name: '+ Thêm danh mục', exact: true }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mã danh mục', { exact: true }).fill(code);
+  await dialog.getByLabel('Tên danh mục', { exact: true }).fill('Nhóm ' + code);
+  await dialog.getByLabel('Chu kỳ bảo trì (ngày)', { exact: true }).fill('45');
+  await dialog.getByLabel('Mô tả', { exact: true }).fill('Thiết bị an ninh E2E');
+  await dialog.getByRole('button', { name: 'Lưu danh mục', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(rowFor(page, code)).toContainText('45 ngày');
+  await rowFor(page, code).getByRole('button', { name: 'Sửa', exact: true }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Tên danh mục', { exact: true }).fill('Đã sửa ' + code);
+  await dialog.getByRole('button', { name: 'Lưu danh mục', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(rowFor(page, code)).toContainText('Đã sửa ' + code);
+  await page.getByRole('button', { name: '+ Thêm danh mục', exact: true }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mã danh mục', { exact: true }).fill(code.toLowerCase());
+  await dialog.getByLabel('Tên danh mục', { exact: true }).fill(unique('Khác'));
+  const duplicate = page.waitForResponse((r) => apiPath(r) === '/api/categories' && r.request().method() === 'POST');
+  await dialog.getByRole('button', { name: 'Lưu danh mục', exact: true }).click();
+  expect((await duplicate).status()).toBe(409);
+  await expect(dialog.getByRole('alert')).toContainText('đã tồn tại');
+  await dialog.getByRole('button', { name: 'Hủy', exact: true }).click();
+  page.once('dialog', (message) => message.accept());
+  await rowFor(page, code).getByRole('button', { name: 'Xóa', exact: true }).click();
+  await expect(rowFor(page, code)).toHaveCount(0);
+  await page.reload();
+  await expect(rowFor(page, code)).toHaveCount(0);
+  const categories = await json(await request.get('/api/categories'));
+  expect(categories.some((item) => item.code === code)).toBe(false);
+});
+
+test('Asset UI validates dates, creates real data, rejects duplicate code and reloads it', async ({ page, request }) => {
+  const cat = await category(request);
+  const code = unique('E2E-CREATE');
+  await page.goto('/assets');
+  await page.getByRole('button', { name: '+ Thêm tài sản', exact: true }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mã tài sản', { exact: true }).fill(code);
+  await dialog.getByLabel('Tên thiết bị', { exact: true }).fill('Camera tích hợp E2E');
+  await dialog.getByRole('combobox', { name: 'Danh mục', exact: true }).selectOption(String(cat.id));
+  await dialog.getByLabel('Vị trí', { exact: true }).fill('Phòng kiểm thử');
+  await dialog.getByLabel('Số serial', { exact: true }).fill('SERIAL-E2E');
+  await dialog.getByLabel('Hãng sản xuất', { exact: true }).fill('Hãng mẫu');
+  await dialog.getByLabel('Model', { exact: true }).fill('CAM-E2E');
+  await dialog.getByLabel('Nhà cung cấp', { exact: true }).fill('Nhà cung cấp mẫu');
+  await dialog.getByLabel('Giá mua (VND)', { exact: true }).fill('2500000.25');
+  await dialog.getByLabel('Ngày mua', { exact: true }).fill('2026-12-01');
+  await dialog.getByLabel('Ngày hết bảo hành', { exact: true }).fill('2026-11-30');
+  await dialog.getByRole('button', { name: 'Lưu tài sản', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('không được trước ngày mua');
+  await dialog.getByLabel('Ngày hết bảo hành', { exact: true }).fill('2027-12-01');
+  const created = await json(await saveAsset(page), 201);
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(rowFor(page, code)).toContainText('Camera tích hợp E2E');
+  await expect(page.getByRole('region', { name: 'Chi tiết tài sản' })).toContainText('SERIAL-E2E');
+  await page.screenshot({ path: 'test-results/e2e/assets-healthy.png', fullPage: true });
+  const stored = await json(await request.get('/api/assets/' + created.id));
+  expect(stored).toMatchObject({ asset_code: code, category_id: cat.id, purchase_price: 2500000.25, warranty_expiry_date: '2027-12-01' });
+  await page.getByRole('button', { name: '+ Thêm tài sản', exact: true }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mã tài sản', { exact: true }).fill(code.toLowerCase());
+  await dialog.getByLabel('Tên thiết bị', { exact: true }).fill('Không được ghi thêm');
+  expect((await saveAsset(page)).status()).toBe(409);
+  await expect(dialog.getByRole('alert')).toContainText('đã tồn tại');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Hủy', exact: true }).click();
+  expect((await json(await request.get('/api/assets'))).filter((item) => item.asset_code === code)).toHaveLength(1);
+});
+
+test('Editing an asset preserves existing optional fields and assigned user', async ({ page, request }) => {
+  const seed = await json(await request.get('/api/scan', { params: { assetCode: 'CAM-001' } }));
+  const original = await asset(request, {
+    name: 'Tài sản cần giữ dữ liệu', assigned_user_id: seed.assigned_user_id,
+    manufacturer: 'Hãng giữ nguyên', model: 'MODEL-KEEP', supplier: 'Nhà cung cấp giữ nguyên',
+    purchase_price: 1234567.89, purchase_date: '2026-01-01', warranty: '24 tháng',
+    warranty_expiry_date: '2028-01-01', serial: 'SERIAL-KEEP', description: 'Mô tả giữ nguyên', location: 'Kho thử',
+  });
+  await page.goto('/assets?asset_id=' + original.id);
+  await expect(rowFor(page, original.asset_code)).toBeVisible();
+  await rowFor(page, original.asset_code).getByRole('button', { name: 'Sửa', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Tên thiết bị', { exact: true }).fill('Tên đã cập nhật');
+  await dialog.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('broken');
+  expect((await saveAsset(page)).status()).toBe(200);
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(rowFor(page, original.asset_code)).toContainText('Tên đã cập nhật');
+  const updated = await json(await request.get('/api/assets/' + original.id));
+  for (const key of ['assigned_user_id', 'manufacturer', 'model', 'supplier', 'purchase_price', 'purchase_date', 'warranty', 'warranty_expiry_date', 'serial', 'description', 'location']) {
+    expect(updated[key], key).toEqual(original[key]);
+  }
+  expect(updated.status).toBe('broken');
+});
+
+test('Asset category and status filters use backend AND semantics', async ({ page, request }) => {
+  const first = await category(request);
+  const second = await category(request);
+  const wanted = await asset(request, { category_id: first.id, status: 'broken' });
+  const sameCategory = await asset(request, { category_id: first.id, status: 'active' });
+  const otherCategory = await asset(request, { category_id: second.id, status: 'broken' });
+  await page.goto('/assets');
+  await page.getByRole('combobox', { name: 'Lọc danh mục', exact: true }).selectOption(String(first.id));
+  await expect(rowFor(page, wanted.asset_code)).toBeVisible();
+  await expect(rowFor(page, sameCategory.asset_code)).toBeVisible();
+  const response = page.waitForResponse((r) => {
+    const url = new URL(r.url());
+    return url.pathname === '/api/assets' && url.searchParams.get('category_id') === String(first.id) && url.searchParams.get('status') === 'broken';
+  });
+  await page.getByRole('combobox', { name: 'Lọc trạng thái', exact: true }).selectOption('broken');
+  expect((await response).status()).toBe(200);
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(rowFor(page, wanted.asset_code)).toBeVisible();
+  await expect(rowFor(page, otherCategory.asset_code)).toHaveCount(0);
+  await page.getByRole('combobox', { name: 'Lọc trạng thái', exact: true }).selectOption('maintenance');
+  await expect(page.getByText('Không có tài sản phù hợp.', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Lọc danh mục', exact: true }).selectOption('');
+  await page.getByRole('combobox', { name: 'Lọc trạng thái', exact: true }).selectOption('');
+  await page.getByLabel('Tìm tài sản', { exact: true }).fill(wanted.asset_code);
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(rowFor(page, wanted.asset_code)).toBeVisible();
+});
+
+test('Real QR image upload resolves Unicode code, follows edits and stops resolving after delete', async ({ page, request }) => {
+  const originalCode = 'QR/Thiết bị ?&%#-' + randomUUID().slice(0, 8);
+  const item = await asset(request, { asset_code: originalCode, name: 'QR thật E2E', location: 'Kho QR' });
+  const png = await request.get('/api/assets/' + item.id + '/qr');
+  expect(png.status()).toBe(200);
+  expect(png.headers()['content-type']).toContain('image/png');
+  await page.goto('/scan');
+  // The arbitrary filename proves the scanner uses image pixels, not a filename convention.
+  await page.getByLabel('Ảnh QR', { exact: true }).setInputFiles({ name: 'unrelated-picture.png', mimeType: 'image/png', buffer: await png.body() });
+  const result = page.getByRole('region', { name: 'Kết quả tra cứu' });
+  await expect(result).toContainText(originalCode);
+  await expect(result).toContainText('Kho QR');
+  await page.getByLabel('Mã tài sản', { exact: true }).fill(unique('UNKNOWN'));
+  await page.getByRole('button', { name: 'Tra cứu', exact: true }).click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(result).toHaveCount(0);
+  await page.getByLabel('Mã tài sản', { exact: true }).fill(originalCode);
+  await page.getByRole('button', { name: 'Tra cứu', exact: true }).click();
+  await expect(result).toContainText(originalCode);
+  await result.getByRole('link', { name: 'Xem chi tiết tài sản', exact: true }).click();
+  await page.getByRole('button', { name: 'Sửa thông tin', exact: true }).click();
+  const newCode = unique('QR-RENAMED');
+  await page.getByRole('dialog').getByLabel('Mã tài sản', { exact: true }).fill(newCode);
+  expect((await saveAsset(page)).status()).toBe(200);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  expect((await request.get('/api/scan', { params: { assetCode: originalCode } })).status()).toBe(404);
+  const newImage = await request.get('/api/assets/' + item.id + '/qr');
+  await page.goto('/scan');
+  await page.getByLabel('Ảnh QR', { exact: true }).setInputFiles({ name: 'same-asset-new-pixels.png', mimeType: 'image/png', buffer: await newImage.body() });
+  await expect(result).toContainText(newCode);
+  await result.getByRole('link', { name: 'Xem chi tiết tài sản', exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  const deleted = page.waitForResponse((r) => apiPath(r) === '/api/assets/' + item.id && r.request().method() === 'DELETE');
+  await rowFor(page, newCode).getByRole('button', { name: 'Xóa', exact: true }).click();
+  expect((await deleted).status()).toBe(204);
+  await expect(rowFor(page, newCode)).toHaveCount(0);
+  expect((await request.get('/api/assets/' + item.id + '/qr')).status()).toBe(404);
+  await page.goto('/scan?assetCode=' + encodeURIComponent(newCode));
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(result).toHaveCount(0);
+});
+
+test('An image without QR produces an error even when its filename matches a seeded code', async ({ page }) => {
+  await page.goto('/scan');
+  const base64 = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320; canvas.height = 320;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#ffffff'; context.fillRect(0, 0, 320, 320);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.getByLabel('Ảnh QR', { exact: true }).setInputFiles({ name: 'CAM-001.png', mimeType: 'image/png', buffer: Buffer.from(base64, 'base64') });
+  await expect(page.getByRole('alert')).toContainText('Không đọc được mã QR');
+  await expect(page.getByRole('region', { name: 'Kết quả tra cứu' })).toHaveCount(0);
+  await expect(page.getByText('Chưa có lượt tra cứu thành công.', { exact: true })).toBeVisible();
+});
+
+test('Maintenance creation, completion date, details and AND filters persist in MySQL', async ({ page, request }) => {
+  const item = await asset(request, { name: 'Thiết bị tạo bảo trì', status: 'active' });
+  const code = unique('E2E-MNT');
+  const pendingCode = unique('E2E-PENDING');
+  await json(await request.post('/api/maintenances', { data: {
+    maintenance_code: pendingCode, asset_id: item.id, title: 'Phiếu chờ đối chiếu bộ lọc', scheduled_date: '2026-12-15',
+  } }), 201);
+  await page.goto('/maintenance');
+  await page.getByRole('button', { name: '+ Tạo lịch', exact: true }).click();
+  let dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mã phiếu', { exact: true }).fill(code);
+  await dialog.getByLabel('Tiêu đề', { exact: true }).fill('Kiểm tra QR và đường truyền');
+  await dialog.getByRole('combobox', { name: 'Tài sản', exact: true }).selectOption(String(item.id));
+  await dialog.getByRole('combobox', { name: 'Loại bảo trì', exact: true }).selectOption('inspection');
+  await dialog.getByLabel('Ngày dự kiến', { exact: true }).fill('2026-12-15');
+  await dialog.getByRole('combobox', { name: 'Trạng thái', exact: true }).selectOption('done');
+  const completion = dialog.getByLabel('Ngày hoàn thành', { exact: true });
+  await expect(completion).toBeVisible();
+  expect(await completion.evaluate((input) => input.validity.valueMissing)).toBe(true);
+  await completion.fill('2026-12-14');
+  await dialog.getByLabel('Chi phí (VND)', { exact: true }).fill('1234567.89');
+  await dialog.getByLabel('Đơn vị thực hiện', { exact: true }).fill('Đội kiểm thử');
+  await dialog.getByLabel('Ghi chú', { exact: true }).fill('Ghi chú lưu thật');
+  await dialog.getByLabel('Kết quả', { exact: true }).fill('Hoạt động ổn định');
+  const createdResponse = page.waitForResponse((r) => apiPath(r) === '/api/maintenances' && r.request().method() === 'POST');
+  await dialog.getByRole('button', { name: 'Tạo phiếu', exact: true }).click();
+  const created = await json(await createdResponse, 201);
+  await expect(dialog).toBeHidden();
+  const detail = page.getByRole('region', { name: 'Chi tiết phiếu bảo trì' });
+  await expect(detail).toContainText(code);
+  await expect(detail).toContainText('Chưa phân công');
+  await expect(detail).toContainText('2026-12-14');
+  await expect(detail).toContainText('Ghi chú lưu thật');
+  await expect(detail).toContainText('1.234.567,89');
+  await page.screenshot({ path: 'test-results/e2e/maintenance-healthy.png', fullPage: true });
+  await page.getByRole('combobox', { name: 'Tài sản', exact: true }).selectOption(String(item.id));
+  await page.getByRole('combobox', { name: 'Trạng thái phiếu', exact: true }).selectOption('done');
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(rowFor(page, code)).toBeVisible();
+  await expect(rowFor(page, pendingCode)).toHaveCount(0);
+  await page.reload();
+  await expect(rowFor(page, code)).toBeVisible();
+  await page.getByRole('button', { name: 'Xem phiếu ' + code, exact: true }).click();
+  await expect(detail).toContainText('Hoạt động ổn định');
+  await page.screenshot({ path: 'test-results/e2e/maintenance-healthy.png', fullPage: true });
+  const stored = await json(await request.get('/api/maintenances/' + created.id));
+  expect(stored).toMatchObject({ technician_id: null, status: 'done', completed_date: '2026-12-14', cost: 1234567.89 });
+  expect((await json(await request.get('/api/assets/' + item.id))).status).toBe('active');
+  await page.getByRole('button', { name: '+ Tạo lịch', exact: true }).click();
+  dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Mã phiếu', { exact: true }).fill(code.toLowerCase());
+  await dialog.getByLabel('Tiêu đề', { exact: true }).fill('Phiếu không được tạo trùng');
+  await dialog.getByRole('combobox', { name: 'Tài sản', exact: true }).selectOption(String(item.id));
+  await dialog.getByLabel('Ngày dự kiến', { exact: true }).fill('2026-12-16');
+  const duplicate = page.waitForResponse((r) => apiPath(r) === '/api/maintenances' && r.request().method() === 'POST');
+  await dialog.getByRole('button', { name: 'Tạo phiếu', exact: true }).click();
+  expect((await duplicate).status()).toBe(409);
+  await expect(dialog.getByRole('alert')).toContainText('đã tồn tại');
+});
+
+test('Deleting referenced assets and categories shows conflict and preserves history', async ({ page, request }) => {
+  const cat = await category(request);
+  const item = await asset(request, { category_id: cat.id });
+  const maintenance = await json(await request.post('/api/maintenances', { data: {
+    maintenance_code: unique('E2E-HISTORY'), asset_id: item.id, title: 'Lịch sử cần giữ', scheduled_date: '2026-12-15',
+  } }), 201);
+  await page.goto('/assets');
+  await expect(rowFor(page, item.asset_code)).toBeVisible();
+  page.once('dialog', (dialog) => dialog.accept());
+  const assetDelete = page.waitForResponse((r) => apiPath(r) === '/api/assets/' + item.id && r.request().method() === 'DELETE');
+  await rowFor(page, item.asset_code).getByRole('button', { name: 'Xóa', exact: true }).click();
+  expect((await assetDelete).status()).toBe(409);
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await expect(rowFor(page, item.asset_code)).toBeVisible();
+  expect((await json(await request.get('/api/maintenances/' + maintenance.id))).asset_id).toBe(item.id);
+  await page.goto('/categories');
+  page.once('dialog', (dialog) => dialog.accept());
+  const categoryDelete = page.waitForResponse((r) => apiPath(r) === '/api/categories/' + cat.id && r.request().method() === 'DELETE');
+  await rowFor(page, cat.code).getByRole('button', { name: 'Xóa', exact: true }).click();
+  expect((await categoryDelete).status()).toBe(409);
+  await expect(page.getByRole('alert')).toBeVisible();
+  await page.reload();
+  await expect(rowFor(page, cat.code)).toBeVisible();
+});
+
+test('Dashboard API failure is visible and retry returns to real data', async ({ page, request }) => {
+  let failing = true;
+  await page.route('**/api/assets', async (route) => {
+    if (failing) await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ status: 503, message: 'Kết nối thử nghiệm bị gián đoạn.' }) });
+    else await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('Kết nối thử nghiệm bị gián đoạn.');
+  await expect(page.locator('.stat-card')).toHaveCount(0);
+  await expect(page.locator('tbody tr')).toHaveCount(0);
+  const realAssets = await json(await request.get('/api/assets'));
+  failing = false;
+  await page.getByRole('button', { name: 'Thử lại', exact: true }).click();
+  await expect(page.locator('.stat-card').filter({ hasText: 'Tổng tài sản' }).locator('strong')).toHaveText(String(realAssets.length));
+});
+
+test('Simulated camera decodes frames containing a real backend QR image', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const response = await fetch('/api/qr/CAM-001');
+      if (!response.ok) throw new Error('Cannot load real QR for simulated camera');
+      const bitmap = await createImageBitmap(await response.blob());
+      const canvas = document.createElement('canvas');
+      canvas.width = 480; canvas.height = 480;
+      const context = canvas.getContext('2d');
+      const draw = () => {
+        context.fillStyle = '#ffffff'; context.fillRect(0, 0, 480, 480);
+        context.drawImage(bitmap, 80, 80, 320, 320);
+      };
+      draw();
+      const stream = canvas.captureStream(10);
+      window.__e2eCameraTracks = stream.getTracks();
+      const timer = setInterval(() => {
+        if (stream.getTracks().every((track) => track.readyState === 'ended')) {
+          clearInterval(timer); bitmap.close();
+        } else draw();
+      }, 100);
+      return stream;
+    };
+  });
+  await page.goto('/scan');
+  await page.getByRole('button', { name: 'Bật camera', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Tắt camera', exact: true })).toBeVisible();
+  await expect.poll(() => page.getByLabel('Camera quét QR', { exact: true }).evaluate((video) => video.videoWidth)).toBeGreaterThan(0);
+  await page.getByRole('button', { name: 'Quét khung hình', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Kết quả tra cứu' })).toContainText('CAM-001');
+  await page.getByRole('button', { name: 'Tắt camera', exact: true }).click();
+  expect(await page.evaluate(() => window.__e2eCameraTracks.every((track) => track.readyState === 'ended'))).toBe(true);
+});

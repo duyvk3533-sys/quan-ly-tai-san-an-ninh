@@ -242,14 +242,14 @@ class Verification:
         self.base_url = f"http://127.0.0.1:{app_port}"
         environment = os.environ.copy()
         # Override the caller's database/configuration values; use only this isolated database.
-        for key in ("SPRING_CONFIG_LOCATION", "SPRING_CONFIG_ADDITIONAL_LOCATION"):
+        for key in ("SPRING_CONFIG_LOCATION", "SPRING_CONFIG_ADDITIONAL_LOCATION", "SPRING_APPLICATION_JSON"):
             environment.pop(key, None)
         environment.update({
             "PORT": str(app_port), "SERVER_PORT": str(app_port), "SERVER_ADDRESS": "127.0.0.1",
             "DB_HOST": "127.0.0.1", "DB_PORT": str(self.db_port),
             "DB_NAME": "security_asset_db", "DB_USER": "api_test", "DB_PASS": self.password,
             "SPRING_CONFIG_IMPORT": "", "SPRING_PROFILES_ACTIVE": "",
-            "CORS_ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173",
+            "CORS_ALLOWED_ORIGINS": getattr(self, "allowed_origins", "http://localhost:5173,http://127.0.0.1:5173"),
             "SPRING_DATASOURCE_URL": (
                 f"jdbc:mysql://127.0.0.1:{self.db_port}/security_asset_db"
                 "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8"
@@ -308,7 +308,7 @@ class Verification:
         categories, _ = self.expect("category collection", "GET", "/api/categories")
         assets, _ = self.expect("asset collection", "GET", "/api/assets")
         self.check("collections remain plain arrays", isinstance(categories, list) and isinstance(assets, list))
-        self.check("all seeded data is visible", len(categories) == 5 and len(assets) == 15)
+        self.check("all seeded data is visible", {item['code'] for item in categories} == {'CAM', 'ACC', 'SEN', 'NET', 'SEC', 'REC', 'UPS', 'FIRE'} and len(assets) == 15)
         cam_category = next(item for item in categories if item["code"] == "CAM")
         cam_asset = next(item for item in assets if item["asset_code"] == "CAM-001")
         self.verify_qr("seeded asset QR", cam_asset)
@@ -556,7 +556,7 @@ class Verification:
         final_categories, _ = self.expect("final category collection", "GET", "/api/categories")
         final_assets, _ = self.expect("final asset collection", "GET", "/api/assets")
         self.check("seed rows survive CRUD and injection-like data",
-                   len(final_categories) == 5 and len(final_assets) == 15)
+                   {item['code'] for item in final_categories} == {'CAM', 'ACC', 'SEN', 'NET', 'SEC', 'REC', 'UPS', 'FIRE'} and len(final_assets) == 15)
         self.check("four core tables remain intact",
                    self.mysql("SELECT COUNT(*) FROM information_schema.TABLES "
                               "WHERE TABLE_SCHEMA='security_asset_db'") == "4")

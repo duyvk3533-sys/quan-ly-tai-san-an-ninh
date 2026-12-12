@@ -881,3 +881,38 @@ button {
     align-items: flex-start;
   }
 }
+
+/* Shared feedback and accessible forms for live API screens. */
+.feedback { padding: 12px 16px; border-radius: 10px; margin: 12px 0; overflow-wrap: anywhere; }
+.feedback-error { color: #991b1b; background: #fef2f2; border: 1px solid #fecaca; }
+.feedback-success { color: #166534; background: #f0fdf4; border: 1px solid #bbf7d0; }
+.feedback button, .text-button { color: #1d4ed8; text-decoration: underline; background: transparent; border: 0; }
+.feedback button { margin-left: 8px; }
+.loading-text { color: #475569; }
+button:disabled { opacity: .55; cursor: wait; }
+a.primary-button, a.secondary-button { display: inline-block; text-decoration: none; }
+:focus-visible { outline: 3px solid #60a5fa; outline-offset: 3px; }
+.modal-box { max-height: 90vh; overflow-y: auto; }
+.asset-form fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: contents; }
+.filter-row { flex-wrap: wrap; align-items: end; }
+.filter-row label { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 160px; }
+.filter-row .search-input { width: 100%; }
+.qr-section { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; margin-top: 20px; }
+.asset-qr { width: 200px; height: 200px; object-fit: contain; background: white; }
+.qr-inputs { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; margin: 24px 0; }
+.qr-inputs label { display: flex; flex-direction: column; gap: 8px; }
+.qr-preview { max-width: 320px; max-height: 320px; object-fit: contain; margin-top: 16px; }
+.qr-camera { width: 100%; max-width: 640px; max-height: 400px; background: #0f172a; }
+.hidden-camera { display: none; }
+@media (max-width: 640px) {
+  .app-shell { flex-direction: column; }
+  .sidebar { width: 100%; padding: 12px; }
+  .brand { padding-bottom: 8px; }
+  .nav-menu { margin-top: 0; flex-direction: row; flex-wrap: wrap; gap: 4px; }
+  .nav-item { padding: 8px; font-size: .85rem; }
+  .sidebar-footer { display: none; }
+  .main-panel { min-width: 0; }
+  .content-area { padding: 12px; }
+  .overview-banner, .panel-header { flex-wrap: wrap; }
+  .modal-box { width: 96%; max-height: 94vh; padding: 16px; }
+}

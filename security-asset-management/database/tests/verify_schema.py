@@ -1,4 +1,4 @@
-"""Integration checks for the core schema and one-time migration (Python stdlib + Docker)."""
+"""Integration checks for the core schema and catalog migrations (Python stdlib + Docker)."""
 import argparse
 import re
 import secrets
@@ -137,6 +137,25 @@ def business_checks(database):
     check("deleting user clears assignment and preserves records" + suffix, result == "1\n1")
 
 
+def full_records(database):
+    return tuple(sql(f"SELECT * FROM {table} ORDER BY id", database) for table in TABLES)
+
+
+def catalog_checks(database):
+    suffix = " [" + database + "]"
+    codes = sql("SELECT code FROM categories ORDER BY code", database).splitlines()
+    check("expanded catalog has all eight category codes" + suffix,
+          codes == ["ACC", "CAM", "FIRE", "NET", "REC", "SEC", "SEN", "UPS"])
+    check("new catalog names and intervals" + suffix,
+          sql("SELECT code,name,maintenance_interval_days FROM categories "
+              "WHERE code IN ('REC','UPS','FIRE') ORDER BY code", database)
+          == "FIRE\tThiết bị báo cháy\t30\nREC\tĐầu ghi hình\t180\nUPS\tBộ lưu điện\t90")
+    check("catalog extension keeps existing asset classifications" + suffix,
+          sql("SELECT a.asset_code,c.code FROM assets a JOIN categories c ON c.id=a.category_id "
+              "WHERE a.asset_code IN ('NET-012','NET-013') ORDER BY a.asset_code", database)
+          == "NET-012\tNET\nNET-013\tNET")
+
+
 created = False
 try:
     print("Starting isolated MySQL container: " + container, flush=True)
@@ -160,11 +179,12 @@ try:
     print("MySQL " + sql("SELECT VERSION()", database=None), flush=True)
     init = (ROOT / "database/init.sql").read_text(encoding="utf-8")
     migration = (ROOT / "database/migrations/001_complete_core_schema.sql").read_text(encoding="utf-8")
+    catalog_migration = (ROOT / "database/migrations/002_expand_security_categories.sql").read_text(encoding="utf-8")
     legacy = (ROOT / "database/tests/fixtures/legacy-init.sql").read_text(encoding="utf-8")
     sql(init, database=None)
     counts = sql("SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM categories),"
                  "(SELECT COUNT(*) FROM assets),(SELECT COUNT(*) FROM maintenances)")
-    check("seed counts 5 users / 5 categories / 15 assets / 6 maintenances", counts == "5\t5\t15\t6")
+    check("seed counts 5 users / 8 categories / 15 assets / 6 maintenances", counts == "5\t8\t15\t6")
     check("exactly four core tables", sql("SELECT COUNT(*) FROM information_schema.TABLES "
           "WHERE TABLE_SCHEMA='security_asset_db'") == "4")
     check("Vietnamese round trip", sql("SELECT full_name FROM users WHERE username='tech_nguyena'") == "Nguyễn Văn A")
@@ -172,6 +192,13 @@ try:
     check("valid bcrypt demo hash format", all(re.fullmatch(r"\$2b\$12\$[./A-Za-z0-9]{53}", value) for value in hashes))
     fresh_signature = signature("security_asset_db")
     business_checks("security_asset_db")
+    catalog_checks("security_asset_db")
+    fresh_records = full_records("security_asset_db")
+    sql(catalog_migration, database=None)
+    sql(catalog_migration, database=None)
+    check("catalog migration is a no-op on current fresh seed",
+          full_records("security_asset_db") == fresh_records)
+
 
     # Schema checks remain independent of the backend implementation.
     # Actual HTTP compatibility is covered by backend/scripts/verify_api.py.
@@ -206,6 +233,45 @@ try:
     check("API reads renamed category after migration",
           len(migrated_api) == 16 and any("Camera cập nhật" in line for line in migrated_api[1:]))
     business_checks(migrated_db)
+
+    before_catalog = full_records(migrated_db)
+    original_categories = sql("SELECT * FROM categories ORDER BY id", migrated_db)
+    sql(catalog_migration.replace("security_asset_db", migrated_db), database=None)
+    after_catalog = full_records(migrated_db)
+    check("catalog migration preserves users assets and maintenance including timestamps",
+          before_catalog[0] == after_catalog[0] and before_catalog[2:] == after_catalog[2:])
+    check("catalog migration preserves all original category data",
+          sql("SELECT * FROM categories WHERE code IN ('CAM','ACC','SEN','NET','SEC') ORDER BY id",
+              migrated_db) == original_categories)
+    check("catalog migration does not change schema", signature(migrated_db) == fresh_signature)
+    catalog_checks(migrated_db)
+    sql(catalog_migration.replace("security_asset_db", migrated_db), database=None)
+    check("catalog migration is idempotent on upgraded legacy data",
+          full_records(migrated_db) == after_catalog)
+
+    custom_db = "custom_catalog_test"
+    sql(init.replace("security_asset_db", custom_db), database=None)
+    sql("DELETE FROM categories WHERE code IN ('REC','UPS','FIRE'); "
+        "INSERT INTO categories (code,name,description,maintenance_interval_days) VALUES "
+        "('REC','Đầu ghi tùy chỉnh','Mô tả giữ nguyên',365),"
+        "('ALT-UPS','Bộ lưu điện','Nguồn điện tùy chỉnh',45);", custom_db)
+    custom_before = full_records(custom_db)
+    custom_categories = sql("SELECT * FROM categories ORDER BY id", custom_db)
+    sql(catalog_migration.replace("security_asset_db", custom_db), database=None)
+    custom_after = full_records(custom_db)
+    check("catalog migration preserves conflicting code and name including timestamps",
+          sql("SELECT * FROM categories WHERE code <> 'FIRE' ORDER BY id", custom_db)
+          == custom_categories)
+    check("catalog migration skips duplicate names under other codes",
+          sql("SELECT COUNT(*) FROM categories WHERE code='UPS'", custom_db) == "0"
+          and sql("SELECT COUNT(*) FROM categories WHERE name='Bộ lưu điện'", custom_db) == "1")
+    check("catalog migration inserts remaining nonconflicting category",
+          sql("SELECT name,maintenance_interval_days FROM categories WHERE code='FIRE'", custom_db)
+          == "Thiết bị báo cháy\t30")
+    check("catalog migration leaves other core records untouched with conflicts",
+          custom_before[0] == custom_after[0] and custom_before[2:] == custom_after[2:])
+    sql(catalog_migration.replace("security_asset_db", custom_db), database=None)
+    check("catalog conflict handling is idempotent", full_records(custom_db) == custom_after)
 
     blocked_db = "preflight_schema_test"
     sql(legacy.replace("security_asset_db", blocked_db), database=None)

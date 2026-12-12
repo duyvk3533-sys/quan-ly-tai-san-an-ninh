@@ -1,320 +1,160 @@
-import { useMemo, useState } from 'react';
+import useDialogFocus from '../hooks/useDialogFocus';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import api, { apiUrl, getApiError } from '../services/api';
 
-const initialAssets = [
-  {
-    id: 1,
-    asset_code: 'CAM-001',
-    name: 'Camera an ninh sảnh chính',
-    category: 'Camera',
-    location: 'Tầng 1 - Sảnh chính',
-    status: 'active',
-    purchase_date: '2024-04-10',
-    warranty: '24 tháng',
-    serial: 'CAM-2024-001',
-    description: 'Camera giám sát ngoài trời, độ phân giải 4K.'
-  },
-  {
-    id: 2,
-    asset_code: 'ACC-001',
-    name: 'Đầu đọc thẻ từ cổng A',
-    category: 'Access Control',
-    location: 'Cổng A - Lối vào',
-    status: 'maintenance',
-    purchase_date: '2023-08-15',
-    warranty: '12 tháng',
-    serial: 'ACC-2023-007',
-    description: 'Thiết bị kiểm soát ra vào khu vực chính.'
-  },
-  {
-    id: 3,
-    asset_code: 'SEN-042',
-    name: 'Cảm biến khói kho hàng',
-    category: 'Sensor',
-    location: 'Kho hàng - Phòng 2',
-    status: 'active',
-    purchase_date: '2025-01-18',
-    warranty: '36 tháng',
-    serial: 'SEN-2025-042',
-    description: 'Hệ thống cảnh báo khói và nhiệt.'
-  },
-  {
-    id: 4,
-    asset_code: 'NET-011',
-    name: 'Switch trung tâm',
-    category: 'Network',
-    location: 'Tủ mạng tầng 2',
-    status: 'broken',
-    purchase_date: '2022-11-02',
-    warranty: '6 tháng',
-    serial: 'NET-2022-011',
-    description: 'Thiết bị trung tâm mạng đang cần thay mới.'
-  },
+const statusLabels = { active: 'Hoạt động', maintenance: 'Bảo trì', broken: 'Hỏng' };
+const tones = { active: 'success', maintenance: 'warning', broken: 'danger' };
+const fields = [
+  ['asset_code', 'Mã tài sản', 'text', 50], ['name', 'Tên thiết bị', 'text', 255],
+  ['location', 'Vị trí', 'text', 255], ['serial', 'Số serial', 'text', 100],
+  ['manufacturer', 'Hãng sản xuất', 'text', 150], ['model', 'Model', 'text', 100],
+  ['supplier', 'Nhà cung cấp', 'text', 150], ['purchase_price', 'Giá mua (VND)', 'number'],
+  ['purchase_date', 'Ngày mua', 'date'], ['warranty', 'Bảo hành', 'text', 100],
+  ['warranty_expiry_date', 'Ngày hết bảo hành', 'date'],
 ];
-
-const statusMap = {
-  active: { label: 'Hoạt động', className: 'status status-success' },
-  maintenance: { label: 'Bảo trì', className: 'status status-warning' },
-  broken: { label: 'Hỏng', className: 'status status-danger' },
-};
-
-const emptyForm = {
-  asset_code: '',
-  name: '',
-  category: 'Camera',
-  location: '',
-  status: 'active',
-  purchase_date: '',
-  warranty: '',
-  serial: '',
-  description: '',
-};
-
+const blank = { asset_code: '', name: '', category_id: '', status: 'active', assigned_user_id: null,
+  location: '', serial: '', manufacturer: '', model: '', supplier: '', purchase_price: '',
+  purchase_date: '', warranty: '', warranty_expiry_date: '', description: '' };
+function toForm(asset) {
+  return Object.fromEntries(Object.keys(blank).map((key) => [key, asset[key] ?? blank[key]]));
+}
+function toRequest(form) {
+  const data = { ...form, asset_code: form.asset_code.trim(), name: form.name.trim(),
+    category_id: Number(form.category_id) };
+  for (const key of Object.keys(data)) {
+    if (data[key] === '' && !['asset_code', 'name'].includes(key)) data[key] = null;
+  }
+  return data;
+}
 export default function AssetsPage() {
-  const [assets, setAssets] = useState(initialAssets);
+  const [params, setParams] = useSearchParams();
+  const [assets, setAssets] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [selectedAssetId, setSelectedAssetId] = useState(initialAssets[0].id);
-  const [showModal, setShowModal] = useState(false);
-  const [editingAssetId, setEditingAssetId] = useState(null);
-  const [formData, setFormData] = useState(emptyForm);
-
-  const filteredAssets = useMemo(() => {
-    return assets.filter((asset) => {
-      const matchesSearch =
-        !search ||
-        asset.name.toLowerCase().includes(search.toLowerCase()) ||
-        asset.asset_code.toLowerCase().includes(search.toLowerCase()) ||
-        asset.category.toLowerCase().includes(search.toLowerCase());
-
-      const matchesStatus = statusFilter === 'all' || asset.status === statusFilter;
-      return matchesSearch && matchesStatus;
-    });
-  }, [assets, search, statusFilter]);
-
-  const selectedAsset =
-    assets.find((asset) => asset.id === selectedAssetId) || filteredAssets[0] || null;
-
-  const openAddModal = () => {
-    setEditingAssetId(null);
-    setFormData(emptyForm);
-    setShowModal(true);
-  };
-
-  const openEditModal = (asset) => {
-    setEditingAssetId(asset.id);
-    setFormData({ ...asset });
-    setShowModal(true);
-  };
-
-  const handleInputChange = (event) => {
-    const { name, value } = event.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
-
-  const handleSubmit = (event) => {
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [categoryError, setCategoryError] = useState('');
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [form, setForm] = useState(blank);
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [qrError, setQrError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    setCategoryError('');
+    api.get('/categories', { signal: controller.signal }).then(({ data }) => setCategories(data))
+      .catch((err) => { if (!controller.signal.aborted) setCategoryError(getApiError(err)); });
+    return () => controller.abort();
+  }, [refresh]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true); setError('');
+    api.get('/assets', { signal: controller.signal,
+      params: { category_id: categoryFilter || undefined, status: statusFilter || undefined } })
+      .then(({ data }) => setAssets(data))
+      .catch((err) => { if (!controller.signal.aborted) setError(getApiError(err)); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [categoryFilter, statusFilter, refresh]);
+  const filtered = useMemo(() => assets.filter((item) => [item.asset_code, item.name, item.category]
+    .some((value) => value?.toLocaleLowerCase('vi').includes(search.trim().toLocaleLowerCase('vi')))), [assets, search]);
+  const selected = filtered.find((a) => String(a.id) === params.get('asset_id')) || filtered[0] || null;
+  useEffect(() => setQrError(false), [selected?.id, selected?.asset_code, refresh]);
+  function edit(asset) {
+    setEditing(asset?.id ?? null);
+    setForm(asset ? toForm(asset) : { ...blank, category_id: categories[0]?.id ?? '' });
+    setFormError(''); setOpen(true);
+  }
+  async function save(event) {
     event.preventDefault();
-
-    if (!formData.asset_code || !formData.name || !formData.location) {
-      return;
+    if (busy) return;
+    if (form.warranty_expiry_date && form.purchase_date && form.warranty_expiry_date < form.purchase_date) {
+      setFormError('Ngày hết bảo hành không được trước ngày mua.'); return;
     }
-
-    if (editingAssetId !== null) {
-      setAssets((prev) =>
-        prev.map((asset) =>
-          asset.id === editingAssetId ? { ...asset, ...formData } : asset,
-        ),
-      );
-    } else {
-      const newAsset = {
-        ...formData,
-        id: Date.now(),
-      };
-      setAssets((prev) => [newAsset, ...prev]);
-      setSelectedAssetId(newAsset.id);
-    }
-
-    setShowModal(false);
-    setFormData(emptyForm);
-    setEditingAssetId(null);
-  };
-
-  const handleDelete = (assetId) => {
-    setAssets((prev) => prev.filter((asset) => asset.id !== assetId));
-    if (selectedAssetId === assetId) {
-      const nextAsset = assets.find((asset) => asset.id !== assetId);
-      setSelectedAssetId(nextAsset ? nextAsset.id : null);
-    }
-  };
-
-  return (
-    <div className="asset-page">
-      <div className="panel panel-compact">
-        <div className="panel-header">
-          <div>
-            <p className="eyebrow">Danh mục</p>
-            <h2>Quản lý tài sản</h2>
-          </div>
-          <button className="primary-button" onClick={openAddModal}>+ Thêm tài sản</button>
-        </div>
-
-        <div className="filter-row">
-          <input
-            type="text"
-            className="search-input"
-            placeholder="Tìm kiếm theo mã, tên hoặc loại..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select
-            className="search-input"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="active">Hoạt động</option>
-            <option value="maintenance">Bảo trì</option>
-            <option value="broken">Hỏng</option>
-          </select>
-        </div>
-
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Mã TS</th>
-                <th>Tên thiết bị</th>
-                <th>Danh mục</th>
-                <th>Vị trí</th>
-                <th>Trạng thái</th>
-                <th>Hành động</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAssets.map((asset) => (
-                <tr
-                  key={asset.id}
-                  className={selectedAssetId === asset.id ? 'selected-row' : ''}
-                  onClick={() => setSelectedAssetId(asset.id)}
-                >
-                  <td>{asset.asset_code}</td>
-                  <td>{asset.name}</td>
-                  <td>{asset.category}</td>
-                  <td>{asset.location}</td>
-                  <td>
-                    <span className={statusMap[asset.status]?.className || 'status status-default'}>
-                      {statusMap[asset.status]?.label || 'Không xác định'}
-                    </span>
-                  </td>
-                  <td>
-                    <div className="row-actions">
-                      <button className="table-button ghost-button" onClick={(e) => { e.stopPropagation(); openEditModal(asset); }}>Sửa</button>
-                      <button className="table-button danger-button" onClick={(e) => { e.stopPropagation(); handleDelete(asset.id); }}>Xóa</button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+    setBusy(true); setFormError(''); setNotice('');
+    try {
+      const { data } = editing ? await api.put('/assets/' + editing, toRequest(form)) : await api.post('/assets', toRequest(form));
+      setCategoryFilter(''); setStatusFilter(''); setSearch('');
+      setParams({ asset_id: String(data.id) }); setOpen(false);
+      setNotice('Đã lưu tài sản.'); setRefresh((v) => v + 1);
+    } catch (err) { setFormError(getApiError(err)); }
+    finally { setBusy(false); }
+  }
+  async function remove(asset) {
+    if (busy || !window.confirm('Xóa tài sản "' + asset.asset_code + '"?')) return;
+    setBusy(true); setError(''); setNotice('');
+    try { await api.delete('/assets/' + asset.id); setNotice('Đã xóa tài sản.'); setRefresh((v) => v + 1); }
+    catch (err) { setError(getApiError(err)); }
+    finally { setBusy(false); }
+  }
+  useDialogFocus(open, busy, () => setOpen(false));
+  return <div className="asset-page">
+    <section className="panel"><div className="panel-header"><h2>Quản lý tài sản</h2>
+      <button className="primary-button" onClick={() => edit(null)} disabled={busy || !categories.length}>+ Thêm tài sản</button></div>
+      {categoryError && <p role="alert" className="feedback feedback-error">{categoryError}</p>}
+      {error && <div role="alert" className="feedback feedback-error">{error} <button onClick={() => setRefresh((v) => v + 1)}>Thử lại</button></div>}
+      {notice && <p role="status" className="feedback feedback-success">{notice}</p>}
+      <div className="filter-row">
+        <label>Tìm tài sản<input className="search-input" placeholder="Mã, tên hoặc danh mục" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+        <label>Lọc danh mục<select className="search-input" value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
+          <option value="">Tất cả danh mục</option>{categories.map((c) => <option value={c.id} key={c.id}>{c.name}</option>)}</select></label>
+        <label>Lọc trạng thái<select className="search-input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+          <option value="">Tất cả trạng thái</option>{Object.entries(statusLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       </div>
-
-      {selectedAsset && (
-        <div className="panel detail-panel">
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Chi tiết</p>
-              <h2>{selectedAsset.name}</h2>
-            </div>
-            <button className="primary-button" onClick={() => openEditModal(selectedAsset)}>Sửa thông tin</button>
-          </div>
-
-          <div className="detail-grid">
-            <div><span>Mã tài sản</span><strong>{selectedAsset.asset_code}</strong></div>
-            <div><span>Phân loại</span><strong>{selectedAsset.category}</strong></div>
-            <div><span>Vị trí</span><strong>{selectedAsset.location}</strong></div>
-            <div><span>Trạng thái</span><strong>{statusMap[selectedAsset.status]?.label || 'Không xác định'}</strong></div>
-            <div><span>Ngày mua</span><strong>{selectedAsset.purchase_date || 'Chưa cập nhật'}</strong></div>
-            <div><span>Bảo hành</span><strong>{selectedAsset.warranty || 'Chưa cập nhật'}</strong></div>
-            <div><span>Số serial</span><strong>{selectedAsset.serial || 'Chưa cập nhật'}</strong></div>
-          </div>
-
-          <div className="detail-description">
-            <h3>Mô tả</h3>
-            <p>{selectedAsset.description || 'Chưa có mô tả cho thiết bị này.'}</p>
-          </div>
+      {loading ? <p role="status">Đang tải tài sản...</p> : !error && <div className="table-wrap"><table className="data-table">
+        <thead><tr><th>Mã TS</th><th>Tên thiết bị</th><th>Danh mục</th><th>Vị trí</th><th>Trạng thái</th><th>Hành động</th></tr></thead>
+        <tbody>{filtered.map((a) => <tr key={a.id} className={selected?.id === a.id ? 'selected-row' : ''}>
+          <td><button className="text-button" onClick={() => setParams({ asset_id: String(a.id) })}>{a.asset_code}</button></td><td>{a.name}</td><td>{a.category}</td><td>{a.location || '—'}</td>
+          <td><span className={'status status-' + tones[a.status]}>{statusLabels[a.status]}</span></td>
+          <td><div className="row-actions"><button className="table-button ghost-button" disabled={busy} onClick={() => edit(a)}>Sửa</button>
+            <button className="table-button danger-button" disabled={busy} onClick={() => remove(a)}>Xóa</button></div></td>
+        </tr>)}{!filtered.length && <tr><td colSpan="6">Không có tài sản phù hợp.</td></tr>}</tbody>
+      </table></div>}
+    </section>
+    {!loading && !error && selected && <section className="panel detail-panel" aria-label="Chi tiết tài sản">
+      <div className="panel-header"><h2>{selected.name}</h2><button className="primary-button" disabled={busy} onClick={() => edit(selected)}>Sửa thông tin</button></div>
+      <div className="detail-grid">
+        {[['Mã tài sản', selected.asset_code], ['Danh mục', selected.category], ['Vị trí', selected.location],
+          ['Trạng thái', statusLabels[selected.status]], ['Ngày mua', selected.purchase_date], ['Bảo hành', selected.warranty],
+          ['Hết bảo hành', selected.warranty_expiry_date], ['Serial', selected.serial], ['Hãng', selected.manufacturer],
+          ['Model', selected.model], ['Nhà cung cấp', selected.supplier],
+          ['Giá mua', selected.purchase_price == null ? null : Number(selected.purchase_price).toLocaleString('vi-VN') + ' VND']]
+          .map(([label, value]) => <div key={label}><span>{label}</span><strong>{value ?? 'Chưa cập nhật'}</strong></div>)}
+      </div>
+      <p>{selected.description || 'Chưa có mô tả.'}</p>
+      <div className="qr-section">{qrError ? <p role="alert">Không tải được ảnh QR. Vui lòng thử lại.</p> :
+        <img className="asset-qr" src={apiUrl(selected.qr_code_url) + '?v=' + encodeURIComponent(selected.updated_at)} alt={'Mã QR của ' + selected.asset_code} onError={() => setQrError(true)} />}
+        <div><p>Nội dung QR: <strong>{selected.qr_data}</strong></p>
+          <a className="secondary-button" href={apiUrl(selected.qr_code_url)} download={'asset-' + selected.id + '.png'}>Tải ảnh QR</a>
+          <p><Link to={'/scan?assetCode=' + encodeURIComponent(selected.asset_code)}>Tra cứu mã này</Link></p>
+        </div></div>
+    </section>}
+    {open && <div className="modal-overlay"><section className="modal-box" role="dialog" aria-modal="true" aria-labelledby="asset-title">
+      <div className="panel-header"><h2 id="asset-title">{editing ? 'Cập nhật tài sản' : 'Thêm tài sản'}</h2>
+        <button className="icon-button" aria-label="Đóng" disabled={busy} onClick={() => setOpen(false)}>✕</button></div>
+      <form className="asset-form" onSubmit={save}><fieldset disabled={busy}>
+        {formError && <p role="alert" className="feedback feedback-error">{formError}</p>}
+        {editing && <p className="muted-text">Nếu đổi mã tài sản, cần in lại tem QR đã sử dụng.</p>}<div className="field-grid">
+          {fields.map(([key, label, type, maxLength]) => <label key={key}>{label}
+            <input name={key} type={type} maxLength={maxLength} required={key === 'asset_code' || key === 'name'}
+              min={key === 'purchase_price' ? '0' : undefined} max={key === 'purchase_price' ? '9999999999999.99' : undefined}
+              step={key === 'purchase_price' ? '0.01' : undefined} autoFocus={key === 'asset_code'}
+              value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} /></label>)}
+          <label>Danh mục<select required value={form.category_id} onChange={(e) => setForm({ ...form, category_id: e.target.value })}>
+            <option value="">Chọn danh mục</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <label>Trạng thái<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+            {Object.entries(statusLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         </div>
-      )}
-
-      {showModal && (
-        <div className="modal-overlay" onClick={() => setShowModal(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header">
-              <div>
-                <p className="eyebrow">Thiết bị</p>
-                <h2>{editingAssetId ? 'Cập nhật tài sản' : 'Thêm tài sản mới'}</h2>
-              </div>
-              <button className="icon-button" onClick={() => setShowModal(false)}>✕</button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="asset-form">
-              <div className="field-grid">
-                <label>
-                  Mã tài sản
-                  <input name="asset_code" value={formData.asset_code} onChange={handleInputChange} required />
-                </label>
-                <label>
-                  Tên thiết bị
-                  <input name="name" value={formData.name} onChange={handleInputChange} required />
-                </label>
-                <label>
-                  Danh mục
-                  <select name="category" value={formData.category} onChange={handleInputChange}>
-                    <option value="Camera">Camera</option>
-                    <option value="Access Control">Access Control</option>
-                    <option value="Sensor">Sensor</option>
-                    <option value="Network">Network</option>
-                    <option value="Security">Security</option>
-                  </select>
-                </label>
-                <label>
-                  Trạng thái
-                  <select name="status" value={formData.status} onChange={handleInputChange}>
-                    <option value="active">Hoạt động</option>
-                    <option value="maintenance">Bảo trì</option>
-                    <option value="broken">Hỏng</option>
-                  </select>
-                </label>
-                <label>
-                  Vị trí
-                  <input name="location" value={formData.location} onChange={handleInputChange} required />
-                </label>
-                <label>
-                  Số serial
-                  <input name="serial" value={formData.serial} onChange={handleInputChange} />
-                </label>
-                <label>
-                  Ngày mua
-                  <input type="date" name="purchase_date" value={formData.purchase_date} onChange={handleInputChange} />
-                </label>
-                <label>
-                  Bảo hành
-                  <input name="warranty" value={formData.warranty} onChange={handleInputChange} />
-                </label>
-              </div>
-
-              <label>
-                Mô tả
-                <textarea name="description" value={formData.description} onChange={handleInputChange} rows="4" />
-              </label>
-
-              <div className="modal-actions">
-                <button type="button" className="secondary-button" onClick={() => setShowModal(false)}>Hủy</button>
-                <button type="submit" className="primary-button">{editingAssetId ? 'Lưu thay đổi' : 'Thêm mới'}</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+        <label>Mô tả<textarea rows="3" maxLength="16000" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
+        <div className="modal-actions"><button type="button" className="secondary-button" disabled={busy} onClick={() => setOpen(false)}>Hủy</button>
+          <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Đang lưu...' : 'Lưu tài sản'}</button></div>
+      </fieldset></form>
+    </section></div>}
+  </div>;
 }

@@ -121,7 +121,7 @@ Mọi response tài sản (kể cả tài sản mẫu đã có) tự có:
 - Nội dung QR là mã tài sản chuẩn đang lưu trong MySQL. Không cần nhập qr_data khi tạo tài sản; hai trường QR chỉ dùng cho response.
 - Không lưu thêm cột hoặc file ảnh trùng với asset_code; ảnh được tạo trực tiếp từ mã hiện tại bằng [ZXing QRCodeWriter](https://zxing.github.io/zxing/apidocs/com/google/zxing/qrcode/QRCodeWriter.html) và Java ImageIO.
 - `GET /api/assets/{id}/qr`, `GET /api/qr/{assetCode}` và `GET /api/qr?assetCode=...` trả ảnh PNG 320×320, UTF-8, có vùng trắng quanh mã và mức sửa lỗi M. Header `Cache-Control: no-store` bảo đảm URL ảnh giữ nguyên theo ID nhưng nội dung phản ánh mã hiện tại.
-- `qr_code_url` là đường dẫn tương đối theo **origin backend**. Ví dụ ghép với `http://localhost:5000`, không ghép với origin Vite `:5173`.
+- `qr_code_url` là đường dẫn tương đối của API. Client gọi backend trực tiếp ghép với origin backend; giao diện hiện tại dùng Vite proxy /api nên có thể lấy ảnh cùng origin frontend. Cấu hình VITE_API_BASE_URL khi dùng API riêng.
 - Giải mã ảnh để nhận asset_code rồi gọi `GET /api/scan/CAM-001`. Endpoint `GET /scan/CAM-001` ngoài tiền tố /api cũng được hỗ trợ.
 - Với mã có dấu cách, tiếng Việt hoặc ký tự đặc biệt, nên dùng `GET /api/scan?assetCode=...` và để HTTP client encode giá trị query. Alias `GET /scan?assetCode=...` cũng được hỗ trợ. Cách này giữ nguyên mã có dấu `/`, không phụ thuộc việc server chấp nhận slash trong path.
 - Lookup dùng truy vấn có bind tham số, theo collation MySQL. Nếu quét cam-001, tài sản trả về vẫn có mã chuẩn CAM-001.
@@ -143,7 +143,7 @@ Frontend Axios sau khi giải mã ảnh có thể dùng:
 api.get('/scan', { params: { assetCode: decodedText } });
 ```
 
-Trang Scanner hiện vẫn là giao diện giả lập; kết nối camera/giải mã ảnh trong giao diện là phần việc riêng.
+Trang Scanner đọc nội dung ảnh QR bằng jsQR, hỗ trợ ảnh tải lên, khung hình camera và nhập mã thủ công. Kết quả được tra cứu qua GET /api/scan?assetCode=...; không suy đoán từ tên file. Camera cần HTTPS hoặc localhost và quyền truy cập.
 
 ## 5. Lỗi và quan hệ dữ liệu
 
@@ -188,7 +188,7 @@ Danh mục đang có tài sản không được xóa (409). Tài sản đã có 
 | DB_PASS | MYSQL_ROOT_PASSWORD hoặc rootpassword |
 | CORS_ALLOWED_ORIGINS | http://localhost:5173,http://127.0.0.1:5173 |
 
-CORS áp dụng /api/**, /scan và /scan/**, hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User. API Maintenance hỗ trợ GET/POST; xem [hợp đồng Maintenance](maintenance-api.md). Trang Assets hiện còn dùng dữ liệu local; kết nối CRUD giao diện là đầu việc tiếp theo.
+CORS áp dụng /api/**, /scan và /scan/**, hỗ trợ GET/POST/PUT/DELETE cùng OPTIONS. Chưa triển khai đăng nhập/phân quyền hoặc endpoint User. API Maintenance hỗ trợ GET/POST; xem [hợp đồng Maintenance](maintenance-api.md). Các trang danh mục và tài sản đã gọi CRUD qua API thật; trang bảo trì dùng GET/POST. Form sửa tài sản gửi đầy đủ trường để giữ thông tin đang có, gồm assigned_user_id.
 
 Ví dụ PowerShell tạo danh mục rồi tạo tài sản thuộc danh mục đó:
 
