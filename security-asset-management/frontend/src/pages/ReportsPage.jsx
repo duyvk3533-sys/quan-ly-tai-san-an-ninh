@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import api, { getApiError } from '../services/api';
 import './ReportsPage.css';
 
@@ -9,18 +9,17 @@ const assetStates = [
 ];
 const maintenanceStates = [
   ['pending', 'Chờ xử lý', 'status-warning'],
-  ['in-progress', 'Đang xử lý', 'status-default'],
+  ['in_progress', 'Đang xử lý', 'status-default'],
   ['done', 'Hoàn tất', 'status-success'],
 ];
 
 export default function ReportsPage() {
-  const [data, setData] = useState({ assets: [], categories: [], maintenances: [] });
+  const [data, setData] = useState({ report: null, categories: [] });
   const [categoryId, setCategoryId] = useState('');
   const [assetStatus, setAssetStatus] = useState('');
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [loadedAt, setLoadedAt] = useState(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,18 +30,14 @@ export default function ReportsPage() {
       status: assetStatus || undefined,
     };
     Promise.all([
-      api.get('/assets', { params, signal: controller.signal }),
+      api.get('/reports/overview', { params, signal: controller.signal }),
       api.get('/categories', { signal: controller.signal }),
-      api.get('/maintenances', { signal: controller.signal }),
     ])
-      .then(([assets, categories, maintenances]) => {
-        if (controller.signal.aborted) return;
-        setData({
-          assets: assets.data,
+      .then(([report, categories]) => {
+        if (!controller.signal.aborted) setData({
+          report: report.data,
           categories: categories.data,
-          maintenances: maintenances.data,
         });
-        setLoadedAt(new Date());
       })
       .catch((err) => {
         if (!controller.signal.aborted) setError(getApiError(err));
@@ -53,44 +48,7 @@ export default function ReportsPage() {
     return () => controller.abort();
   }, [categoryId, assetStatus, revision]);
 
-  const summary = useMemo(() => {
-    const counts = { active: 0, maintenance: 0, broken: 0 };
-    const groups = new Map(
-      data.categories
-        .filter((category) => !categoryId || String(category.id) === categoryId)
-        .map((category) => [category.id, {
-          id: category.id, name: category.name,
-          total: 0, active: 0, maintenance: 0, broken: 0,
-        }]),
-    );
-    const assetIds = new Set();
-    for (const asset of data.assets) {
-      assetIds.add(asset.id);
-      counts[asset.status] += 1;
-      if (!groups.has(asset.category_id)) {
-        groups.set(asset.category_id, {
-          id: asset.category_id, name: asset.category,
-          total: 0, active: 0, maintenance: 0, broken: 0,
-        });
-      }
-      const group = groups.get(asset.category_id);
-      group.total += 1;
-      group[asset.status] += 1;
-    }
-    const maintenanceCounts = { pending: 0, 'in-progress': 0, done: 0 };
-    let maintenanceTotal = 0;
-    for (const maintenance of data.maintenances) {
-      if (!assetIds.has(maintenance.asset_id)) continue;
-      maintenanceCounts[maintenance.status] += 1;
-      maintenanceTotal += 1;
-    }
-    return {
-      counts,
-      groups: Array.from(groups.values()),
-      maintenanceCounts,
-      maintenanceTotal,
-    };
-  }, [data, categoryId]);
+  const report = data.report;
 
   return (
     <div className="reports-page">
@@ -151,26 +109,26 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {!loading && !error && (
+      {!loading && !error && report && (
         <>
           <section aria-label="Tổng hợp tài sản">
             <div className="stats-grid">
               <div className="stat-card primary">
                 <span>Tổng tài sản</span>
-                <strong>{data.assets.length}</strong>
+                <strong>{report.assets.total}</strong>
                 <small>Theo bộ lọc hiện tại</small>
               </div>
               {assetStates.map(([value, label, tone]) => (
                 <div className={'stat-card ' + tone} key={value}>
                   <span>{label}</span>
-                  <strong>{summary.counts[value]}</strong>
+                  <strong>{report.assets[value]}</strong>
                   <small>Theo bộ lọc hiện tại</small>
                 </div>
               ))}
             </div>
           </section>
 
-          {data.assets.length === 0 && (
+          {report.assets.total === 0 && (
             <p role="status" className="muted-text">Không có tài sản phù hợp bộ lọc.</p>
           )}
 
@@ -178,7 +136,7 @@ export default function ReportsPage() {
             <div className="panel-header">
               <h2 id="category-report-heading">Thống kê tài sản theo danh mục</h2>
             </div>
-            {summary.groups.length === 0 ? (
+            {report.categories.length === 0 ? (
               <p className="muted-text">Chưa có danh mục thiết bị.</p>
             ) : (
               <div className="table-wrap">
@@ -189,18 +147,18 @@ export default function ReportsPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {summary.groups.map((group) => (
-                      <tr key={group.id}>
-                        <td>{group.name}</td><td>{group.total}</td><td>{group.active}</td>
+                    {report.categories.map((group) => (
+                      <tr key={group.category_id}>
+                        <td>{group.category}</td><td>{group.total}</td><td>{group.active}</td>
                         <td>{group.maintenance}</td><td>{group.broken}</td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr>
-                      <th scope="row">Tổng cộng</th><td>{data.assets.length}</td>
-                      <td>{summary.counts.active}</td><td>{summary.counts.maintenance}</td>
-                      <td>{summary.counts.broken}</td>
+                      <th scope="row">Tổng cộng</th><td>{report.assets.total}</td>
+                      <td>{report.assets.active}</td><td>{report.assets.maintenance}</td>
+                      <td>{report.assets.broken}</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -211,25 +169,25 @@ export default function ReportsPage() {
           <section className="panel" aria-labelledby="maintenance-report-heading">
             <div className="panel-header">
               <h2 id="maintenance-report-heading">Thống kê phiếu bảo trì</h2>
-              <span>Tổng phiếu: <strong>{summary.maintenanceTotal}</strong></span>
+              <span>Tổng phiếu: <strong>{report.maintenances.total}</strong></span>
             </div>
             <p className="muted-text">Các phiếu thuộc những tài sản phù hợp bộ lọc hiện tại.</p>
             <div className="report-maintenance-grid">
               {maintenanceStates.map(([value, label, tone]) => (
                 <div className="report-maintenance-card" key={value}>
                   <span className={'status ' + tone}>{label}</span>
-                  <strong>{summary.maintenanceCounts[value]}</strong>
+                  <strong>{report.maintenances[value]}</strong>
                   <span>phiếu</span>
                 </div>
               ))}
             </div>
-            {summary.maintenanceTotal === 0 && (
+            {report.maintenances.total === 0 && (
               <p className="muted-text">Chưa có phiếu bảo trì cho các tài sản này.</p>
             )}
           </section>
 
           <p className="muted-text">
-            Cập nhật lúc {loadedAt?.toLocaleString('vi-VN')}. Chọn tải lại để lấy số liệu mới nhất.
+            Cập nhật lúc {new Date(report.generated_at).toLocaleString('vi-VN')}. Chọn tải lại để lấy số liệu mới nhất.
           </p>
         </>
       )}

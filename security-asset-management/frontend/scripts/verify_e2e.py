@@ -98,8 +98,7 @@ def main():
             wait_for_frontend(vite_process, frontend_origin)
             for phase in ("main", "empty"):
                 if phase == "empty":
-                    # Only this runner's disposable MySQL is changed. There is no production
-                    # Maintenance DELETE endpoint; do not introduce one to clean test data.
+                    # Clear only this runner's disposable database for the empty-state phase.
                     verification.mysql("DELETE FROM maintenances; DELETE FROM assets;")
                 environment["E2E_PHASE"] = phase
                 print("Running Chromium E2E phase: " + phase, flush=True)

@@ -488,7 +488,7 @@ test('Reports show real snapshot totals and keep asset and maintenance filters c
   await expectReport(page, assets.filter((item) => item.category_id === first.id), [first], maintenances);
   const filteredResponse = page.waitForResponse((response) => {
     const url = new URL(response.url());
-    return url.pathname === '/api/assets' && url.searchParams.get('category_id') === String(first.id) &&
+    return url.pathname === '/api/reports/overview' && url.searchParams.get('category_id') === String(first.id) &&
       url.searchParams.get('status') === 'broken';
   });
   await page.getByRole('combobox', { name: 'Trạng thái tài sản báo cáo', exact: true }).selectOption('broken');
@@ -505,12 +505,12 @@ test('Reports show real snapshot totals and keep asset and maintenance filters c
 
 test('Reports hide partial data on API failure and retry with real data', async ({ page, request }) => {
   let failing = true;
-  await page.route('**/api/maintenances', (route) => failing ? route.fulfill({
+  await page.route('**/api/reports/overview**', (route) => failing ? route.fulfill({
     status: 503, contentType: 'application/json',
-    body: JSON.stringify({ status: 503, message: 'Bảo trì tạm thời không khả dụng.' }),
+    body: JSON.stringify({ status: 503, message: 'Báo cáo tạm thời không khả dụng.' }),
   }) : route.continue());
   await page.goto('/reports');
-  await expect(page.getByRole('alert')).toContainText('Bảo trì tạm thời không khả dụng.');
+  await expect(page.getByRole('alert')).toContainText('Báo cáo tạm thời không khả dụng.');
   await expect(page.getByRole('region', { name: 'Tổng hợp tài sản', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Thống kê phiếu bảo trì', exact: true })).toHaveCount(0);
   const assets = await json(await request.get('/api/assets'));
@@ -535,4 +535,159 @@ test('Denied camera access shows an error and manual lookup still uses the real 
   await page.getByLabel('Mã tài sản', { exact: true }).fill('CAM-001');
   await page.getByRole('button', { name: 'Tra cứu', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Kết quả tra cứu', exact: true })).toContainText('CAM-001');
+});
+
+
+test('Asset form constraints and rejected whitespace do not create phantom rows', async ({ page, request }) => {
+  const before = await json(await request.get('/api/assets'));
+  let posts = 0;
+  page.on('request', (sent) => {
+    if (new URL(sent.url()).pathname === '/api/assets' && sent.method() === 'POST') posts += 1;
+  });
+  await page.goto('/assets');
+  await page.getByRole('button', { name: '+ Thêm tài sản', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const code = dialog.getByLabel('Mã tài sản', { exact: true });
+  const price = dialog.getByLabel('Giá mua (VND)', { exact: true });
+  await dialog.getByLabel('Tên thiết bị', { exact: true }).fill('Dữ liệu không được tạo');
+  await dialog.getByRole('button', { name: 'Lưu tài sản', exact: true }).click();
+  expect(await code.evaluate((input) => input.validity.valueMissing)).toBe(true);
+  expect(posts).toBe(0);
+  await code.fill(unique('E2E-INVALID'));
+  await price.fill('-0.01');
+  await dialog.getByRole('button', { name: 'Lưu tài sản', exact: true }).click();
+  expect(await price.evaluate((input) => input.validity.rangeUnderflow)).toBe(true);
+  expect(posts).toBe(0);
+  await price.fill('0');
+  await code.fill('   ');
+  expect((await saveAsset(page)).status()).toBe(400);
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog).toBeVisible();
+  expect(posts).toBe(1);
+  expect(await json(await request.get('/api/assets'))).toHaveLength(before.length);
+});
+
+test('A delayed real asset response cannot overwrite the latest category filter', async ({ page, request }) => {
+  const first = await category(request);
+  const second = await category(request);
+  const stale = await asset(request, { category_id: first.id });
+  const latest = await asset(request, { category_id: second.id });
+  await page.goto('/assets');
+  await expect(rowFor(page, latest.asset_code)).toBeVisible();
+  let releaseSlow;
+  let markCaptured;
+  let markFinished;
+  const gate = new Promise((resolve) => { releaseSlow = resolve; });
+  const captured = new Promise((resolve) => { markCaptured = resolve; });
+  const finished = new Promise((resolve) => { markFinished = resolve; });
+  const slowMatch = (url) => url.pathname === '/api/assets' && url.searchParams.get('category_id') === String(first.id);
+  await page.route(slowMatch, async (route) => {
+    try {
+      const response = await route.fetch();
+      markCaptured();
+      await gate;
+      await route.fulfill({ response });
+    } finally {
+      markFinished();
+    }
+  });
+  try {
+    await page.getByRole('combobox', { name: 'Lọc danh mục', exact: true }).selectOption(String(first.id));
+    await captured;
+    const fastResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/assets' && url.searchParams.get('category_id') === String(second.id);
+    });
+    await page.getByRole('combobox', { name: 'Lọc danh mục', exact: true }).selectOption(String(second.id));
+    expect((await fastResponse).status()).toBe(200);
+    await expect(rowFor(page, latest.asset_code)).toBeVisible();
+    await expect(rowFor(page, stale.asset_code)).toHaveCount(0);
+    releaseSlow();
+    await finished;
+    await expect(page.getByRole('combobox', { name: 'Lọc danh mục', exact: true })).toHaveValue(String(second.id));
+    await expect(page.locator('tbody tr')).toHaveCount(1);
+    await expect(rowFor(page, latest.asset_code)).toBeVisible();
+    await expect(rowFor(page, stale.asset_code)).toHaveCount(0);
+  } finally {
+    releaseSlow();
+    await page.unroute(slowMatch);
+  }
+});
+
+test('Maintenance PUT and DELETE persist in the Web journal and refresh report counts', async ({ page, request }) => {
+  const first = await category(request);
+  const second = await category(request);
+  const originalAsset = await asset(request, { category_id: first.id, status: 'active' });
+  const reassignedAsset = await asset(request, { category_id: second.id, status: 'broken' });
+  const body = {
+    maintenance_code: unique('E2E-MUTATION'), asset_id: originalAsset.id,
+    title: 'Phiếu chờ cập nhật', scheduled_date: '2026-12-20',
+    status: 'pending', cost: '1000.50', notes: 'Ghi chú trước cập nhật',
+  };
+  const maintenance = await json(await request.post('/api/maintenances', { data: body }), 201);
+  await page.goto('/maintenance');
+  await expect(rowFor(page, body.maintenance_code)).toBeVisible();
+  const replacement = {
+    ...body, asset_id: reassignedAsset.id, title: 'Phiếu đã cập nhật API',
+    status: 'done', completed_date: '2026-12-19', cost: '2500.25', result: 'Hoàn tất kiểm tra',
+  };
+  const updated = await json(await request.put('/api/maintenances/' + maintenance.id, { data: replacement }));
+  expect(updated).toMatchObject({
+    id: maintenance.id, asset_id: reassignedAsset.id, status: 'done', completed_date: '2026-12-19', cost: 2500.25,
+  });
+  await page.reload();
+  await expect(rowFor(page, body.maintenance_code)).toContainText('Phiếu đã cập nhật API');
+  await page.getByRole('button', { name: 'Xem phiếu ' + body.maintenance_code, exact: true }).click();
+  const detail = page.getByRole('region', { name: 'Chi tiết phiếu bảo trì', exact: true });
+  await expect(detail).toContainText(reassignedAsset.asset_code);
+  await expect(detail).toContainText('2026-12-19');
+  await expect(detail).toContainText('2.500,25');
+  await page.getByRole('combobox', { name: 'Tài sản', exact: true }).selectOption(String(originalAsset.id));
+  await expect(rowFor(page, body.maintenance_code)).toHaveCount(0);
+  await expect(page.getByText('Không có phiếu bảo trì phù hợp bộ lọc.', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Tài sản', exact: true }).selectOption(String(reassignedAsset.id));
+  await expect(rowFor(page, body.maintenance_code)).toBeVisible();
+
+  const snapshot = page.waitForResponse((response) => apiPath(response) === '/api/reports/overview');
+  await page.goto('/reports');
+  expect((await snapshot).status()).toBe(200);
+  await page.getByRole('combobox', { name: 'Danh mục báo cáo', exact: true }).selectOption(String(second.id));
+  await page.getByRole('combobox', { name: 'Trạng thái tài sản báo cáo', exact: true }).selectOption('broken');
+  await expectReport(page, [reassignedAsset], [second], [updated]);
+  const filtered = await json(await request.get('/api/reports/overview', {
+    params: { category_id: second.id, status: 'broken' },
+  }));
+  expect(filtered.maintenances).toMatchObject({ total: 1, pending: 0, in_progress: 0, done: 1 });
+
+  expect((await request.delete('/api/maintenances/' + maintenance.id)).status()).toBe(204);
+  expect((await request.get('/api/maintenances/' + maintenance.id)).status()).toBe(404);
+  await page.getByRole('button', { name: 'Tải lại báo cáo', exact: true }).click();
+  await expectReport(page, [reassignedAsset], [second], []);
+  await page.reload();
+  await page.getByRole('combobox', { name: 'Danh mục báo cáo', exact: true }).selectOption(String(second.id));
+  await page.getByRole('combobox', { name: 'Trạng thái tài sản báo cáo', exact: true }).selectOption('broken');
+  await expectReport(page, [reassignedAsset], [second], []);
+  await page.goto('/maintenance');
+  await page.getByRole('combobox', { name: 'Tài sản', exact: true }).selectOption(String(reassignedAsset.id));
+  await expect(rowFor(page, body.maintenance_code)).toHaveCount(0);
+  await expect(page.getByText('Không có phiếu bảo trì phù hợp bộ lọc.', { exact: true })).toBeVisible();
+  expect((await json(await request.get('/api/assets/' + originalAsset.id))).status).toBe('active');
+  expect((await json(await request.get('/api/assets/' + reassignedAsset.id))).status).toBe('broken');
+});
+
+test('A corrupt QR upload clears results and manual lookup still resolves real data', async ({ page }) => {
+  await page.goto('/scan?assetCode=CAM-001');
+  const result = page.getByRole('region', { name: 'Kết quả tra cứu', exact: true });
+  await expect(result).toContainText('CAM-001');
+  await page.getByLabel('Ảnh QR', { exact: true }).setInputFiles({
+    name: 'CAM-001.png', mimeType: 'image/png', buffer: Buffer.from('not a valid PNG image'),
+  });
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(result).toHaveCount(0);
+  await page.getByLabel('Mã tài sản', { exact: true }).fill('CAM-001');
+  const lookup = page.waitForResponse((response) => apiPath(response) === '/api/scan' && response.request().method() === 'GET');
+  await page.getByRole('button', { name: 'Tra cứu', exact: true }).click();
+  expect((await lookup).status()).toBe(200);
+  await expect(result).toContainText('Camera an ninh sảnh chính');
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });

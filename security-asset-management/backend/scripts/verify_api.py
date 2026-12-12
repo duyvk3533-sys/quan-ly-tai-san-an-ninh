@@ -774,6 +774,7 @@ class Verification:
 
 
 def main():
+    from regression_cases import verify_maintenance_mutations, verify_reports
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql-image", default="mysql:8.0")
     parser.add_argument("--skip-build", action="store_true", help="Use the already packaged JAR.")
@@ -789,6 +790,8 @@ def main():
             verification.start_application()
             verification.verify()
             verification.verify_modules()
+            verify_maintenance_mutations(verification)
+            verify_reports(verification)
             print(f"All {verification.count} HTTP/API checks passed.", flush=True)
         except BaseException:
             verification.show_log_tail()
