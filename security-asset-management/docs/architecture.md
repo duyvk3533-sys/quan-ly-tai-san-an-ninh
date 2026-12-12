@@ -25,7 +25,7 @@ Chạy local: Java/Maven cho backend, Node/Vite cho frontend và Docker cho MySQ
 
 ```mermaid
 flowchart LR
-    Frontend["React / Axios<br/>CRUD /api/categories, /api/assets<br/>GET/POST /api/maintenances; QR"]
+    Frontend["React / Axios<br/>GET /api/assets"]
     subgraph SpringBoot["backend / com.securityasset"]
         Controllers["category/CategoryController<br/>asset/AssetController<br/>maintenance/MaintenanceController<br/>qr/QrCodeController / ScanController"]
         Validation["Request DTO / Bean Validation"]
@@ -44,7 +44,7 @@ flowchart LR
     Repositories --> DB
 ```
 
-CRUD hiện có cho Category và Asset, có bộ lọc tài sản. Maintenance có API danh sách, chi tiết và tạo phiếu; User cung cấp dữ liệu tham chiếu. Module QR sinh ảnh theo ID hoặc mã tài sản và tra cứu nội dung mã. Dashboard, danh mục, tài sản, Scanner và Maintenance dùng API thật. Scanner dùng jsQR đọc pixel ảnh hoặc khung hình camera, sau đó lookup qua query. Axios dùng /api cùng origin qua Vite proxy; Docker đặt API_PROXY_TARGET=http://backend:5000. Dữ liệu lỗi/rỗng không được thay bằng mock.
+CRUD hiện có cho Category và Asset, có bộ lọc tài sản. Maintenance có API danh sách, chi tiết và tạo phiếu; User cung cấp dữ liệu tham chiếu. Module QR sinh ảnh theo ID hoặc mã tài sản và tra cứu nội dung mã. AssetsPage vẫn dùng dữ liệu local, Dashboard tiếp tục đọc mảng tài sản từ API.
 
 ---
 

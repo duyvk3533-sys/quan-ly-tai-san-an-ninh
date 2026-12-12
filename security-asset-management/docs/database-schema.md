@@ -36,7 +36,7 @@ Email đúng định dạng, kiểm tra mật khẩu và phân quyền được 
 
 ## 3. Category — bảng `categories`
 
-Phân loại camera, kiểm soát ra vào, cảm biến, mạng, cảnh báo, đầu ghi hình, bộ lưu điện và thiết bị báo cháy. Xem [danh mục thiết bị](device-catalog.md).
+Phân loại camera, kiểm soát ra vào, cảm biến, mạng và thiết bị cảnh báo.
 
 | Thuộc tính | Kiểu | Bắt buộc / mặc định | Ý nghĩa và ràng buộc |
 | --- | --- | --- | --- |
@@ -116,7 +116,7 @@ Ngoài PK/UNIQUE và index cho FK do InnoDB tạo, có `assets(status)`, `assets
 
 ## 7. Dữ liệu mẫu và cách áp dụng
 
-`init.sql` tạo 5 người dùng, 8 danh mục, 15 tài sản và 6 phiếu bảo trì. Tên hãng/model, nhà cung cấp và giá là dữ liệu minh họa. Các tài khoản demo có hash bcrypt hợp lệ của mật khẩu `SecurityDemo2026!`; dữ liệu này phục vụ phát triển, chưa có API đăng nhập.
+`init.sql` tạo 5 người dùng, 5 danh mục, 15 tài sản và 6 phiếu bảo trì. Tên hãng/model, nhà cung cấp và giá là dữ liệu minh họa. Các tài khoản demo có hash bcrypt hợp lệ của mật khẩu `SecurityDemo2026!`; dữ liệu này phục vụ phát triển, chưa có API đăng nhập.
 
 ### CSDL mới
 
@@ -145,19 +145,6 @@ docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroo
 
 Migration giữ các bản ghi hiện có, bổ sung thuộc tính mới với NULL, chuẩn hóa FK danh mục và bảo vệ lịch sử bảo trì. Chỉ các hash giả của 5 tài khoản demo cũ được thay; hash đã tùy chỉnh được giữ lại. Không cần xóa Docker volume hoặc chạy lại seed.
 
-### CSDL hiện tại cần bổ sung danh mục thiết bị
-
-[Danh mục thiết bị](device-catalog.md) bổ sung REC (đầu ghi hình), UPS (bộ lưu điện) và FIRE (thiết bị báo cháy). Bản đề G1.10 gốc chưa có trong repository, nên đây là danh mục đề xuất cần nhóm đối chiếu. Các chu kỳ bảo trì là gợi ý, chưa tự sinh lịch.
-
-Nếu CSDL đã có schema cốt lõi hiện tại, chạy migration [002_expand_security_categories.sql](../database/migrations/002_expand_security_categories.sql):
-
-```powershell
-docker compose cp database/migrations/002_expand_security_categories.sql mysql:/tmp/002_expand_security_categories.sql
-docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot < /tmp/002_expand_security_categories.sql'
-```
-
-Với schema cũ ở commit b8212d3, chạy migration 001 trước rồi 002. Migration 002 chỉ thêm danh mục còn thiếu trong transaction, có thể chạy lại và giữ nguyên bản ghi trùng mã hoặc tên, kể cả mô tả và chu kỳ đã tùy chỉnh. Nó không đổi phân loại của tài sản đang dùng, không tạo thêm tài sản mẫu và không sửa phiếu bảo trì. Các nhóm mới có thể được chọn khi tạo/sửa tài sản.
-
 ## 8. Kiểm tra tự động
 
 Cần Python 3 và Docker Desktop đang chạy:
@@ -166,4 +153,4 @@ Cần Python 3 và Docker Desktop đang chạy:
 python database/tests/verify_schema.py
 ```
 
-Script dùng container MySQL 8.0 tạm, không mở cổng và không gắn volume dữ liệu của dự án. Nó kiểm tra khởi tạo mới, ràng buộc nghiệp vụ, API JOIN danh mục, nâng cấp từ fixture schema cũ, bổ sung danh mục, chạy lại migration và việc giữ dữ liệu tùy chỉnh khi trùng mã hoặc tên. Container được xóa sau khi chạy.
+Script dùng container MySQL 8.0 tạm, không mở cổng và không gắn volume dữ liệu của dự án. Nó kiểm tra khởi tạo mới, ràng buộc nghiệp vụ, API JOIN danh mục, nâng cấp từ fixture schema cũ và việc giữ dữ liệu. Container được xóa sau khi chạy.
