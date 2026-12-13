@@ -28,6 +28,9 @@ PROJECT = Path(__file__).resolve().parents[1]
 SCHEMA = PROJECT.parent / "database" / "init.sql"
 JAR = PROJECT / "target" / "security-asset-api-0.0.1-SNAPSHOT.jar"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+EXPECTED_CATEGORY_CODES = {'CAM', 'ACC', 'SEN', 'NET', 'SEC', 'REC', 'UPS', 'FIRE', 'SRV', 'COM', 'SPC'}
+EXPECTED_ASSETS = 50
+EXPECTED_MAINTENANCES = 20
 
 
 def run(arguments, source=None, timeout=60):
@@ -308,7 +311,7 @@ class Verification:
         categories, _ = self.expect("category collection", "GET", "/api/categories")
         assets, _ = self.expect("asset collection", "GET", "/api/assets")
         self.check("collections remain plain arrays", isinstance(categories, list) and isinstance(assets, list))
-        self.check("all seeded data is visible", {item['code'] for item in categories} == {'CAM', 'ACC', 'SEN', 'NET', 'SEC', 'REC', 'UPS', 'FIRE'} and len(assets) == 15)
+        self.check("all seeded data is visible", {item['code'] for item in categories} == EXPECTED_CATEGORY_CODES and len(assets) == EXPECTED_ASSETS)
         cam_category = next(item for item in categories if item["code"] == "CAM")
         cam_asset = next(item for item in assets if item["asset_code"] == "CAM-001")
         self.verify_qr("seeded asset QR", cam_asset)
@@ -556,7 +559,7 @@ class Verification:
         final_categories, _ = self.expect("final category collection", "GET", "/api/categories")
         final_assets, _ = self.expect("final asset collection", "GET", "/api/assets")
         self.check("seed rows survive CRUD and injection-like data",
-                   {item['code'] for item in final_categories} == {'CAM', 'ACC', 'SEN', 'NET', 'SEC', 'REC', 'UPS', 'FIRE'} and len(final_assets) == 15)
+                   {item['code'] for item in final_categories} == EXPECTED_CATEGORY_CODES and len(final_assets) == EXPECTED_ASSETS)
         self.check("four core tables remain intact",
                    self.mysql("SELECT COUNT(*) FROM information_schema.TABLES "
                               "WHERE TABLE_SCHEMA='security_asset_db'") == "4")
@@ -567,7 +570,7 @@ class Verification:
         assets, _ = self.expect("module baseline assets", "GET", "/api/assets")
         categories, _ = self.expect("module baseline categories", "GET", "/api/categories")
         history, _ = self.expect("seed maintenance list", "GET", "/api/maintenances")
-        self.check("seed maintenance count and joins", len(history) == 6 and all(
+        self.check("seed maintenance count and joins", len(history) == EXPECTED_MAINTENANCES and all(
             {"asset_code", "asset_name", "technician_name"} <= row.keys() for row in history))
         self.check("maintenance list order", history == sorted(
             history, key=lambda row: (row["scheduled_date"], row["id"]), reverse=True))
@@ -737,10 +740,10 @@ class Verification:
         self.expect("delete asset after test history cleanup", "DELETE", asset_path, status=204)
         self.expect_qr_error("deleted module asset QR by code", "/api/qr/" + update["asset_code"], 404)
         self.mysql("DELETE FROM users WHERE id=" + str(inactive_id))
-        self.check("seed maintenance and users preserved", self.mysql("SELECT COUNT(*) FROM maintenances") == "6"
+        self.check("seed maintenance and users preserved", self.mysql("SELECT COUNT(*) FROM maintenances") == str(EXPECTED_MAINTENANCES)
                    and self.mysql("SELECT COUNT(*) FROM users") == "5")
         final_assets, _ = self.expect("final module asset list", "GET", "/api/assets")
-        self.check("module tests clean their assets", len(final_assets) == 15)
+        self.check("module tests clean their assets", len(final_assets) == EXPECTED_ASSETS)
 
     def show_log_tail(self):
         if self.log_handle:

@@ -45,3 +45,6 @@ __pycache__/
 # Browser test artifacts
 playwright-report/
 test-results/
+
+# Local database backups
+security-asset-management/database/backups/
