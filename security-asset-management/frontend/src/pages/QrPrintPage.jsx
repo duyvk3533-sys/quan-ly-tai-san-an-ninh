@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import api, { apiUrl, getApiError } from '../services/api';
+import api, { authedUrl, getApiError } from '../services/api';
 import './QrPrintPage.css';
 
 export default function QrPrintPage() {
@@ -55,7 +55,7 @@ export default function QrPrintPage() {
     </div>}
     {!loading && !error && asset && <div className="qr-label">
       <img key={asset.asset_code + ':' + revision}
-        src={apiUrl('/api/qr') + '?assetCode=' + encodeURIComponent(asset.asset_code)}
+        src={authedUrl('/api/qr', 'assetCode=' + encodeURIComponent(asset.asset_code))}
         alt={'Mã QR của ' + asset.asset_code}
         onLoad={() => { setImageReady(true); setImageError(''); }}
         onError={() => { setImageReady(false); setImageError('Không tải được ảnh QR. Tài sản có thể đã đổi mã; hãy tải lại.'); }}

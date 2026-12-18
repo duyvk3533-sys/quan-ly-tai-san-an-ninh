@@ -126,3 +126,26 @@ Script dùng tiền tố riêng `RT-<token>` cho toàn bộ dữ liệu thử ng
 | `UI-01` | Tổng quan (`/`) | Mở `http://localhost:5173` | **Đã nối API thật** (`GET /api/assets`): hiển thị đủ 15 tài sản từ MySQL và thẻ thống kê đúng (`10` hoạt động, `3` bảo trì, `2` hỏng). |
 | `UI-02` | Quản lý tài sản (`/assets`) | Tìm kiếm, lọc trạng thái, thêm/sửa/xóa trên giao diện | **Chưa nối API** (hiện dùng state mẫu 4 thiết bị cục bộ trong `AssetsPage.jsx`). |
 | `UI-03` | Quét QR (`/scan`) & Nhật ký bảo trì (`/maintenance`) | Tải ảnh/chụp ảnh quét QR, xem danh sách bảo trì | **Chưa nối API** (hiện giả lập cục bộ trong `ScannerPage.jsx` và `MaintenancePage.jsx`). |
+
+---
+
+### G. Xác thực JWT & Phân quyền RBAC (`AUTH` — Tuần 7)
+
+| Mã TC | Tên kiểm thử | Đầu vào / Thao tác | Kết quả mong đợi | Trạng thái |
+| --- | --- | --- | --- | --- |
+| `AUTH-01` | Chưa đăng nhập bị chặn `401` | Gọi `GET /api/assets`, `/api/maintenances`, `/api/reports/overview` không gửi token | Tất cả trả `401 Unauthorized` (JSON `ApiError`) | **PASS** |
+| `AUTH-02` | Đăng nhập sai thông tin | `POST /api/auth/login` với mật khẩu sai hoặc username không tồn tại | HTTP `401 Unauthorized` | **PASS** |
+| `AUTH-03` | Đăng nhập thành công 3 vai trò | `POST /api/auth/login` với `admin`, `tech_nguyena`, `staff_guard1` | HTTP `200`, trả `token`, `token_type=Bearer`, đúng `user.role` | **PASS** |
+| `AUTH-04` | Kiểm tra phiên `/api/auth/me` & token giả | `GET /api/auth/me` với token thật và token giả mạo | Token thật trả `200` đúng user; token giả trả `401` | **PASS** |
+| `AUTH-05` | Phân quyền `staff` | Dùng token `staff_guard1` gọi `GET /api/assets`, `/api/scan/CAM-001` (`200`), và bị chặn trên `/api/maintenances`, `/api/reports/**`, `POST` tài sản/danh mục | Xem tài sản & quét QR `200`; bảo trì, báo cáo & mọi thao tác ghi trả `403` | **PASS** |
+| `AUTH-06` | Phân quyền `technician` | Dùng token `tech_nguyena` gọi `GET /api/reports/overview` (`200`), `POST`/`PUT` bảo trì (`201`/`200`), `GET /api/reports/export/assets` (`403`), `POST /api/assets` (`403`), `DELETE` bảo trì (`403`) | Đúng ma trận quyền thực tế; `admin` xóa lại trả `204` | **PASS** |
+
+---
+
+### H. Xuất báo cáo CSV (`EXP` — Tuần 7)
+
+| Mã TC | Tên kiểm thử | Đầu vào / Thao tác | Kết quả mong đợi | Trạng thái |
+| --- | --- | --- | --- | --- |
+| `EXP-01` | Xuất CSV tài sản (đầy đủ & có lọc) | `GET /api/reports/export/assets` và `?category_id=1&status=active` | HTTP `200`, `text/csv`, có UTF-8 BOM (`EF BB BF`), đúng header tiếng Việt & số dòng | **PASS** |
+| `EXP-02` | Xuất CSV phiếu bảo trì | `GET /api/reports/export/maintenances` | HTTP `200`, `text/csv`, có UTF-8 BOM, đúng header tiếng Việt & số dòng | **PASS** |
+| `EXP-03` | Xuất CSV qua query `?token=...` | Gọi `/api/reports/export/assets?token=<staffToken>` và gọi không token | Có token trả `200 text/csv`; thiếu token trả `401` | **PASS** |

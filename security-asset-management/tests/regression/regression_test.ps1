@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Regression test luồng tài sản, bộ lọc, sinh/quét mã QR và phiếu bảo trì.
 
@@ -51,6 +51,7 @@ $origin = 'http://localhost:5173'
 # ---------------------------------------------------------------------------
 $script:Cases = [ordered]@{}          # Id -> @{ Name; Ok; Notes }
 $script:DecodeQueue = New-Object System.Collections.Generic.List[object]
+$script:AuthToken = ''
 
 function Add-Result([string]$Id, [string]$Name, [bool]$Ok, [string]$Note = '') {
     if (-not $script:Cases.Contains($Id)) {
@@ -78,11 +79,12 @@ function Check([string]$Id, [string]$Name, [scriptblock]$Body) {
 # ---------------------------------------------------------------------------
 # Tiện ích HTTP / MySQL / PNG
 # ---------------------------------------------------------------------------
-function Api([string]$Method, [string]$Path, $Body = $null, [string]$Accept = 'application/json', [string]$Origin = '') {
+function Api([string]$Method, [string]$Path, $Body = $null, [string]$Accept = 'application/json', [string]$Origin = '', [string]$Token = $script:AuthToken) {
     $httpMethod = New-Object System.Net.Http.HttpMethod -ArgumentList $Method
     $request = New-Object System.Net.Http.HttpRequestMessage -ArgumentList $httpMethod, ($BaseUrl + $Path)
     [void]$request.Headers.TryAddWithoutValidation('Accept', $Accept)
     if ($Origin) { [void]$request.Headers.TryAddWithoutValidation('Origin', $Origin) }
+    if ($Token) { [void]$request.Headers.TryAddWithoutValidation('Authorization', "Bearer $Token") }
     if ($null -ne $Body) {
         $json = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 6 -Compress }
         $request.Content = New-Object System.Net.Http.StringContent -ArgumentList $json, ([Text.Encoding]::UTF8), 'application/json'
@@ -139,13 +141,19 @@ function Has-Prop($Object, [string]$Name) { $Object.PSObject.Properties.Name -co
 # Chuẩn bị: kiểm tra hệ thống & lấy số liệu gốc
 # ---------------------------------------------------------------------------
 Write-Host "== Regression run $prefix -> $BaseUrl" -ForegroundColor Cyan
-try {
-    $ping = Api GET '/api/categories'
-    if ($ping.Status -ne 200) { throw "HTTP $($ping.Status)" }
-} catch {
-    Write-Host "Backend chưa sẵn sàng tại $BaseUrl ($($_.Exception.Message)). Hãy chạy: docker compose --profile fullstack up -d" -ForegroundColor Red
+$loginAdmin = $null
+for ($try = 0; $try -lt 15; $try++) {
+    try {
+        $loginAdmin = Api POST '/api/auth/login' (@{ username = 'admin'; password = 'SecurityDemo2026!' }) 'application/json' '' ''
+        if ($loginAdmin.Status -eq 200) { break }
+    } catch {}
+    Start-Sleep -Seconds 2
+}
+if ($null -eq $loginAdmin -or $loginAdmin.Status -ne 200) {
+    Write-Host "Backend chưa sẵn sàng hoặc đăng nhập admin thất bại tại $BaseUrl. Hãy chạy: docker compose --profile fullstack up -d" -ForegroundColor Red
     exit 2
 }
+$script:AuthToken = $loginAdmin.Data.token
 
 $baseAssets = [int](Sql 'SELECT COUNT(*) FROM assets')
 $baseMaintenances = [int](Sql 'SELECT COUNT(*) FROM maintenances')
@@ -163,6 +171,71 @@ $statuses = 'active', 'maintenance', 'broken'
 Write-Host "Baseline: $baseAssets tài sản, $baseMaintenances phiếu bảo trì, $($categories.Count) danh mục" -ForegroundColor Cyan
 
 try {
+    # =======================================================================
+    # 0. XÁC THỰC JWT & PHÂN QUYỀN (RBAC) — TUẦN 7
+    # =======================================================================
+    Check 'AUTH-01' 'Chưa đăng nhập bị chặn 401 trên các API bảo vệ' {
+        $a = Api GET '/api/assets' $null 'application/json' '' ''
+        $m = Api GET '/api/maintenances' $null 'application/json' '' ''
+        $r = Api GET '/api/reports/overview' $null 'application/json' '' ''
+        $script:Detail = "assets=$($a.Status), maintenances=$($m.Status), overview=$($r.Status)"
+        (Is-StructuredError $a 401) -and (Is-StructuredError $m 401) -and (Is-StructuredError $r 401)
+    }
+
+    Check 'AUTH-02' 'Đăng nhập sai mật khẩu hoặc sai tài khoản trả 401' {
+        $wrongPass = Api POST '/api/auth/login' (@{ username = 'admin'; password = 'WrongPassword!' }) 'application/json' '' ''
+        $wrongUser = Api POST '/api/auth/login' (@{ username = 'khong_ton_tai'; password = 'SecurityDemo2026!' }) 'application/json' '' ''
+        $script:Detail = "sai mật khẩu=$($wrongPass.Status), sai user=$($wrongUser.Status)"
+        (Is-StructuredError $wrongPass 401) -and (Is-StructuredError $wrongUser 401)
+    }
+
+    $loginTech = Api POST '/api/auth/login' (@{ username = 'tech_nguyena'; password = 'SecurityDemo2026!' }) 'application/json' '' ''
+    $loginStaff = Api POST '/api/auth/login' (@{ username = 'staff_guard1'; password = 'SecurityDemo2026!' }) 'application/json' '' ''
+    $techToken = $loginTech.Data.token
+    $staffToken = $loginStaff.Data.token
+
+    Check 'AUTH-03' 'Đăng nhập thành công cả 3 vai trò (admin, technician, staff)' {
+        $script:Detail = "admin=$($loginAdmin.Status)/$($loginAdmin.Data.user.role), tech=$($loginTech.Status)/$($loginTech.Data.user.role), staff=$($loginStaff.Status)/$($loginStaff.Data.user.role)"
+        $loginAdmin.Status -eq 200 -and $loginAdmin.Data.user.role -eq 'admin' -and $loginAdmin.Data.token_type -eq 'Bearer' `
+            -and $loginTech.Status -eq 200 -and $loginTech.Data.user.role -eq 'technician' `
+            -and $loginStaff.Status -eq 200 -and $loginStaff.Data.user.role -eq 'staff'
+    }
+
+    Check 'AUTH-04' 'GET /api/auth/me trả đúng user; token giả mạo trả 401' {
+        $meAdmin = Api GET '/api/auth/me' $null 'application/json' '' $script:AuthToken
+        $meStaff = Api GET '/api/auth/me' $null 'application/json' '' $staffToken
+        $badTok  = Api GET '/api/auth/me' $null 'application/json' '' 'invalid.jwt.token'
+        $script:Detail = "admin=$($meAdmin.Data.username), staff=$($meStaff.Data.username), bad=$($badTok.Status)"
+        $meAdmin.Status -eq 200 -and $meAdmin.Data.username -eq 'admin' -and $meStaff.Status -eq 200 -and $meStaff.Data.username -eq 'staff_guard1' -and (Is-StructuredError $badTok 401)
+    }
+
+    Check 'AUTH-05' 'Phân quyền staff: chỉ xem tài sản/quét QR; bị 403 trên bảo trì, báo cáo & mọi API ghi' {
+        $canView  = Api GET '/api/assets' $null 'application/json' '' $staffToken
+        $canScan  = Api GET '/api/scan/CAM-001' $null 'application/json' '' $staffToken
+        $denyRep  = Api GET '/api/reports/overview' $null 'application/json' '' $staffToken
+        $denyExp  = Api GET '/api/reports/export/assets' $null 'text/csv' '' $staffToken
+        $denyMntG = Api GET '/api/maintenances' $null 'application/json' '' $staffToken
+        $denyAsset = Api POST '/api/assets' (@{ asset_code = "$prefix-S"; name = 'x'; category_id = $camCategory.id }) 'application/json' '' $staffToken
+        $denyCat   = Api POST '/api/categories' (@{ code = "$prefix-C"; name = 'x' }) 'application/json' '' $staffToken
+        $script:Detail = "assets=$($canView.Status), scan=$($canScan.Status), rep=$($denyRep.Status), exp=$($denyExp.Status), mnt=$($denyMntG.Status), postAsset=$($denyAsset.Status), postCat=$($denyCat.Status)"
+        $canView.Status -eq 200 -and $canScan.Status -eq 200 -and (Is-StructuredError $denyRep 403) -and (Is-StructuredError $denyExp 403) `
+            -and (Is-StructuredError $denyMntG 403) -and (Is-StructuredError $denyAsset 403) -and (Is-StructuredError $denyCat 403)
+    }
+
+    Check 'AUTH-06' 'Phân quyền technician: xem báo cáo & tạo/sửa bảo trì; bị 403 ghi tài sản, xóa bảo trì & xuất CSV' {
+        $canRep    = Api GET '/api/reports/overview' $null 'application/json' '' $techToken
+        $denyExp   = Api GET '/api/reports/export/assets' $null 'text/csv' '' $techToken
+        $denyAsset = Api POST '/api/assets' (@{ asset_code = "$prefix-T"; name = 'x'; category_id = $camCategory.id }) 'application/json' '' $techToken
+        $techCreate = Api POST '/api/maintenances' (@{ maintenance_code = "$prefix-TM"; asset_id = $camAsset.id; technician_id = $technicianId; title = 'Tech tao phieu'; scheduled_date = '2026-12-18' }) 'application/json' '' $techToken
+        $tmId = $techCreate.Data.id
+        $techUpdate = Api PUT "/api/maintenances/$tmId" (@{ maintenance_code = "$prefix-TM"; asset_id = $camAsset.id; technician_id = $technicianId; title = 'Tech hoan tat'; scheduled_date = '2026-12-18'; completed_date = '2026-12-18'; status = 'done'; result = 'OK' }) 'application/json' '' $techToken
+        $denyDel = Api DELETE "/api/maintenances/$tmId" $null 'application/json' '' $techToken
+        $adminDel = Api DELETE "/api/maintenances/$tmId" $null 'application/json' '' $script:AuthToken
+        $script:Detail = "rep=$($canRep.Status), denyExp=$($denyExp.Status), denyAsset=$($denyAsset.Status), create=$($techCreate.Status), put=$($techUpdate.Status), techDel=$($denyDel.Status), adminDel=$($adminDel.Status)"
+        $canRep.Status -eq 200 -and (Is-StructuredError $denyExp 403) -and (Is-StructuredError $denyAsset 403) `
+            -and $techCreate.Status -eq 201 -and $techUpdate.Status -eq 200 -and (Is-StructuredError $denyDel 403) -and $adminDel.Status -eq 204
+    }
+
     # =======================================================================
     # A. BỘ LỌC TÀI SẢN
     # =======================================================================
@@ -627,7 +700,40 @@ try {
     }
 
     # =======================================================================
-    # F. TÍCH HỢP FRONTEND
+    # F. XUẤT BÁO CÁO CSV (TUẦN 7)
+    # =======================================================================
+    Check 'EXP-01' 'Xuất CSV tài sản (toàn bộ & có bộ lọc): 200, text/csv, UTF-8 BOM' {
+        $expectedRows = (Count (Api GET '/api/assets').Data) + 1
+        $allCsv = Api GET '/api/reports/export/assets' $null 'text/csv'
+        $fltCsv = Api GET "/api/reports/export/assets?category_id=$($camCategory.id)&status=active" $null 'text/csv'
+        $hasBom = $allCsv.Bytes.Length -ge 3 -and $allCsv.Bytes[0] -eq 0xEF -and $allCsv.Bytes[1] -eq 0xBB -and $allCsv.Bytes[2] -eq 0xBF
+        $text = [Text.Encoding]::UTF8.GetString($allCsv.Bytes, 3, $allCsv.Bytes.Length - 3)
+        $lineCount = ($text.Trim() -split "`r?`n").Count
+        $script:Detail = "HTTP=$($allCsv.Status), type=$($allCsv.Type), BOM=$hasBom, dòng=$lineCount (kỳ vọng $expectedRows)"
+        $allCsv.Status -eq 200 -and $allCsv.Type -eq 'text/csv' -and $hasBom -and $text.StartsWith('Mã TS,Tên thiết bị,Danh mục') `
+            -and $lineCount -eq $expectedRows -and $fltCsv.Status -eq 200 -and $fltCsv.Bytes.Length -lt $allCsv.Bytes.Length
+    }
+
+    Check 'EXP-02' 'Xuất CSV phiếu bảo trì: 200, text/csv, UTF-8 BOM, đủ dữ liệu' {
+        $expectedRows = (Count (Api GET '/api/maintenances').Data) + 1
+        $csv = Api GET '/api/reports/export/maintenances' $null 'text/csv'
+        $hasBom = $csv.Bytes.Length -ge 3 -and $csv.Bytes[0] -eq 0xEF -and $csv.Bytes[1] -eq 0xBB -and $csv.Bytes[2] -eq 0xBF
+        $text = [Text.Encoding]::UTF8.GetString($csv.Bytes, 3, $csv.Bytes.Length - 3)
+        $lineCount = ($text.Trim() -split "`r?`n").Count
+        $script:Detail = "HTTP=$($csv.Status), BOM=$hasBom, dòng=$lineCount (kỳ vọng $expectedRows)"
+        $csv.Status -eq 200 -and $csv.Type -eq 'text/csv' -and $hasBom -and $text.StartsWith('Mã phiếu,Mã TS,Tên thiết bị') -and $lineCount -eq $expectedRows
+    }
+
+    Check 'EXP-03' 'Xuất CSV bằng query token (?token=...) chỉ cho admin; thiếu token 401, staff 403' {
+        $ok = Api GET ('/api/reports/export/assets?token=' + [uri]::EscapeDataString($script:AuthToken)) $null 'text/csv' '' ''
+        $staffDeny = Api GET ('/api/reports/export/assets?token=' + [uri]::EscapeDataString($staffToken)) $null 'text/csv' '' ''
+        $noTok = Api GET '/api/reports/export/assets' $null 'text/csv' '' ''
+        $script:Detail = "admin=$($ok.Status), staff=$($staffDeny.Status), thiếu token=$($noTok.Status)"
+        $ok.Status -eq 200 -and $ok.Type -eq 'text/csv' -and (Is-StructuredError $staffDeny 403) -and (Is-StructuredError $noTok 401)
+    }
+
+    # =======================================================================
+    # G. TÍCH HỢP FRONTEND
     # =======================================================================
     Check 'REG-05' 'Frontend chạy và API cho phép CORS từ localhost:5173' {
         $frontendStatus = 0
@@ -717,7 +823,7 @@ if ($script:DecodeQueue.Count -gt 0) {
 # ---------------------------------------------------------------------------
 # Tổng hợp & báo cáo
 # ---------------------------------------------------------------------------
-$order = 'FLT', 'QR', 'SCN', 'MNT', 'REG'
+$order = 'AUTH', 'FLT', 'QR', 'SCN', 'MNT', 'EXP', 'REG'
 $rows = $script:Cases.Keys | Sort-Object @{ Expression = { [array]::IndexOf($order, $_.Split('-')[0]) } }, @{ Expression = { [int]($_.Split('-')[1]) } }
 $passed = @($rows | Where-Object { $script:Cases[$_].Ok }).Count
 $total = @($rows).Count

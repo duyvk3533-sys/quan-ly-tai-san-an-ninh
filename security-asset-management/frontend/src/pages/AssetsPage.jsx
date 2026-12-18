@@ -2,7 +2,8 @@ import AssetQrActions from '../components/AssetQrActions';
 import useDialogFocus from '../hooks/useDialogFocus';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import api, { apiUrl, getApiError } from '../services/api';
+import api, { authedUrl, getApiError } from '../services/api';
+import { hasRole } from '../services/auth';
 
 const statusLabels = { active: 'Hoạt động', maintenance: 'Bảo trì', broken: 'Hỏng' };
 const tones = { active: 'success', maintenance: 'warning', broken: 'danger' };
@@ -97,7 +98,7 @@ export default function AssetsPage() {
   useDialogFocus(open, busy, () => setOpen(false));
   return <div className="asset-page">
     <section className="panel"><div className="panel-header"><h2>Quản lý tài sản</h2>
-      <button className="primary-button" onClick={() => edit(null)} disabled={busy || !categories.length}>+ Thêm tài sản</button></div>
+      {hasRole('admin') && <button className="primary-button" onClick={() => edit(null)} disabled={busy || !categories.length}>+ Thêm tài sản</button>}</div>
       {categoryError && <div role="alert" className="feedback feedback-error">{categoryError} <button type="button" onClick={() => setRefresh((v) => v + 1)}>Tải lại danh mục</button></div>}
       {error && <div role="alert" className="feedback feedback-error">{error} <button onClick={() => setRefresh((v) => v + 1)}>Thử lại</button></div>}
       {notice && <p role="status" className="feedback feedback-success">{notice}</p>}
@@ -113,24 +114,24 @@ export default function AssetsPage() {
         <tbody>{filtered.map((a) => <tr key={a.id} className={selected?.id === a.id ? 'selected-row' : ''}>
           <td><button className="text-button" onClick={() => setParams({ asset_id: String(a.id) })}>{a.asset_code}</button></td><td>{a.name}</td><td>{a.category}</td><td>{a.location || '—'}</td>
           <td><span className={'status status-' + tones[a.status]}>{statusLabels[a.status]}</span></td>
-          <td><div className="row-actions"><button className="table-button ghost-button" disabled={busy} onClick={() => edit(a)}>Sửa</button>
-            <button className="table-button danger-button" disabled={busy} onClick={() => remove(a)}>Xóa</button></div></td>
+          <td>{hasRole('admin') ? <div className="row-actions"><button className="table-button ghost-button" disabled={busy} onClick={() => edit(a)}>Sửa</button>
+            <button className="table-button danger-button" disabled={busy} onClick={() => remove(a)}>Xóa</button></div> : <span className="muted-text">Chỉ xem</span>}</td>
         </tr>)}{!filtered.length && <tr><td colSpan="6">Không có tài sản phù hợp.</td></tr>}</tbody>
       </table></div>}
     </section>
     {!loading && !error && selected && <section className="panel detail-panel" aria-label="Chi tiết tài sản">
-      <div className="panel-header"><h2>{selected.name}</h2><button className="primary-button" disabled={busy} onClick={() => edit(selected)}>Sửa thông tin</button></div>
+      <div className="panel-header"><h2>{selected.name}</h2>{hasRole('admin') && <button className="primary-button" disabled={busy} onClick={() => edit(selected)}>Sửa thông tin</button>}</div>
       <div className="detail-grid">
         {[['Mã tài sản', selected.asset_code], ['Danh mục', selected.category], ['Vị trí', selected.location],
           ['Trạng thái', statusLabels[selected.status]], ['Ngày mua', selected.purchase_date], ['Bảo hành', selected.warranty],
           ['Hết bảo hành', selected.warranty_expiry_date], ['Serial', selected.serial], ['Hãng', selected.manufacturer],
           ['Model', selected.model], ['Nhà cung cấp', selected.supplier],
-          ['Giá mua', selected.purchase_price == null ? null : Number(selected.purchase_price).toLocaleString('vi-VN') + ' VND']]
+          ...(hasRole('admin') ? [['Giá mua', selected.purchase_price == null ? null : Number(selected.purchase_price).toLocaleString('vi-VN') + ' VND']] : [])]
           .map(([label, value]) => <div key={label}><span>{label}</span><strong>{value ?? 'Chưa cập nhật'}</strong></div>)}
       </div>
       <p>{selected.description || 'Chưa có mô tả.'}</p>
       <div className="qr-section">{qrError ? <p role="alert">Không tải được ảnh QR. Vui lòng thử lại.</p> :
-        <img className="asset-qr" src={apiUrl(selected.qr_code_url) + '?v=' + encodeURIComponent(selected.updated_at)} alt={'Mã QR của ' + selected.asset_code} onError={() => setQrError(true)} />}
+        <img className="asset-qr" src={authedUrl(selected.qr_code_url, 'v=' + encodeURIComponent(selected.updated_at))} alt={'Mã QR của ' + selected.asset_code} onError={() => setQrError(true)} />}
         <div><p>Nội dung QR: <strong>{selected.qr_data}</strong></p>
           <AssetQrActions asset={selected} />
           <p><Link to={'/scan?assetCode=' + encodeURIComponent(selected.asset_code)}>Tra cứu mã này</Link></p>

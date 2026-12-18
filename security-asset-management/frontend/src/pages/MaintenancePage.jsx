@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import api, { getApiError } from '../services/api';
+import { hasRole } from '../services/auth';
 import useDialogFocus from '../hooks/useDialogFocus';
 
 const statusLabels = {
@@ -204,9 +205,11 @@ export default function MaintenancePage() {
             <p className="eyebrow">Bảo trì</p>
             <h2 id="maintenance-heading">Nhật ký bảo trì</h2>
           </div>
-          <button type="button" className="primary-button" onClick={openForm} disabled={assetsLoading || !!assetError || assets.length === 0}>
-            + Tạo lịch
-          </button>
+          {hasRole('admin', 'technician') && (
+            <button type="button" className="primary-button" onClick={openForm} disabled={assetsLoading || !!assetError || assets.length === 0}>
+              + Tạo lịch
+            </button>
+          )}
         </div>
 
         {notice && <p role="status" className="feedback feedback-success">{notice}</p>}

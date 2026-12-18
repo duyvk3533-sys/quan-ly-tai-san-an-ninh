@@ -1,6 +1,7 @@
 import useDialogFocus from '../hooks/useDialogFocus';
 import { useEffect, useState } from 'react';
 import api, { getApiError } from '../services/api';
+import { hasRole } from '../services/auth';
 
 const blank = { code: '', name: '', description: '', maintenance_interval_days: '' };
 export default function CategoriesPage() {
@@ -14,6 +15,7 @@ export default function CategoriesPage() {
   const [form, setForm] = useState(blank);
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
+  const canManage = hasRole('admin');
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
@@ -52,15 +54,15 @@ export default function CategoriesPage() {
   useDialogFocus(open, busy, () => setOpen(false));
   return <div className="panel">
     <div className="panel-header"><div><p className="eyebrow">Thiết bị an ninh</p><h2>Danh mục thiết bị</h2></div>
-      <button className="primary-button" disabled={busy} onClick={() => edit(null)}>+ Thêm danh mục</button></div>
+      {canManage && <button className="primary-button" disabled={busy} onClick={() => edit(null)}>+ Thêm danh mục</button>}</div>
     {error && <div role="alert" className="feedback feedback-error">{error} <button onClick={() => setRefresh((v) => v + 1)}>Thử lại</button></div>}
     {notice && <p role="status" className="feedback feedback-success">{notice}</p>}
     {loading ? <p role="status">Đang tải danh mục...</p> : <div className="table-wrap"><table className="data-table">
       <thead><tr><th>Mã</th><th>Tên danh mục</th><th>Mô tả</th><th>Chu kỳ bảo trì</th><th>Hành động</th></tr></thead>
       <tbody>{items.map((item) => <tr key={item.id}><td>{item.code}</td><td>{item.name}</td><td>{item.description || '—'}</td>
         <td>{item.maintenance_interval_days ? item.maintenance_interval_days + ' ngày' : 'Chưa thiết lập'}</td>
-        <td><div className="row-actions"><button className="table-button ghost-button" disabled={busy} onClick={() => edit(item)}>Sửa</button>
-          <button className="table-button danger-button" disabled={busy} onClick={() => remove(item)}>Xóa</button></div></td></tr>)}
+        <td>{canManage ? <div className="row-actions"><button className="table-button ghost-button" disabled={busy} onClick={() => edit(item)}>Sửa</button>
+          <button className="table-button danger-button" disabled={busy} onClick={() => remove(item)}>Xóa</button></div> : <span className="muted-text">Chỉ xem</span>}</td></tr>)}
         {!items.length && <tr><td colSpan="5">Chưa có danh mục.</td></tr>}</tbody>
     </table></div>}
     {open && <div className="modal-overlay"><section className="modal-box" role="dialog" aria-modal="true" aria-labelledby="category-title">

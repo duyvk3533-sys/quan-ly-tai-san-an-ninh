@@ -916,3 +916,104 @@ a.primary-button, a.secondary-button { display: inline-block; text-decoration: n
   .overview-banner, .panel-header { flex-wrap: wrap; }
   .modal-box { width: 96%; max-height: 94vh; padding: 16px; }
 }
+
+/* Week 7: Login, Role & Responsive */
+.login-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 55%, #2563eb 100%);
+}
+
+.login-card {
+  width: min(460px, 100%);
+  background: #ffffff;
+  border-radius: 22px;
+  padding: 28px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.login-brand h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.demo-accounts {
+  border-top: 1px solid #e2e8f0;
+  padding-top: 14px;
+}
+
+.demo-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.demo-item {
+  text-align: left;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-radius: 10px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.demo-item:hover {
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
+.demo-item small {
+  color: #64748b;
+}
+
+.logout-button {
+  margin-top: 10px;
+  width: 100%;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fecaca;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+
+.logout-button:hover {
+  background: rgba(239, 68, 68, 0.28);
+}
+
+@media (max-width: 900px) {
+  .app-shell {
+    flex-direction: column;
+  }
+  .sidebar {
+    width: 100%;
+    padding: 16px;
+  }
+  .nav-menu {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  .stats-grid,
+  .scanner-layout,
+  .field-grid {
+    grid-template-columns: 1fr;
+  }
+  .filter-row {
+    flex-direction: column;
+  }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import api, { getApiError } from '../services/api';
+import { hasRole } from '../services/auth';
 import './ReportsPage.css';
 
 const assetStates = [
@@ -20,6 +21,33 @@ export default function ReportsPage() {
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [exporting, setExporting] = useState('');
+  const [exportError, setExportError] = useState('');
+
+  async function downloadCsv(kind) {
+    if (exporting) return;
+    setExporting(kind);
+    setExportError('');
+    try {
+      const endpoint = kind === 'assets' ? '/reports/export/assets' : '/reports/export/maintenances';
+      const params = kind === 'assets'
+        ? { category_id: categoryId || undefined, status: assetStatus || undefined }
+        : undefined;
+      const response = await api.get(endpoint, { params, responseType: 'blob' });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = kind === 'assets' ? 'bao-cao-tai-san.csv' : 'bao-cao-bao-tri.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setExportError(getApiError(err));
+    } finally {
+      setExporting('');
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -58,15 +86,38 @@ export default function ReportsPage() {
             <p className="eyebrow">Báo cáo</p>
             <h2 id="reports-heading">Báo cáo tổng quan</h2>
           </div>
-          <button
-            type="button"
-            className="secondary-button"
-            disabled={loading}
-            onClick={() => setRevision((value) => value + 1)}
-          >
-            Tải lại báo cáo
-          </button>
+          <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+            {hasRole('admin') && (
+              <>
+                <button
+                  type="button"
+                  className="primary-button"
+                  disabled={loading || !!exporting}
+                  onClick={() => downloadCsv('assets')}
+                >
+                  {exporting === 'assets' ? 'Đang xuất...' : 'Xuất CSV tài sản'}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={loading || !!exporting}
+                  onClick={() => downloadCsv('maintenances')}
+                >
+                  {exporting === 'maintenances' ? 'Đang xuất...' : 'Xuất CSV bảo trì'}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={loading}
+              onClick={() => setRevision((value) => value + 1)}
+            >
+              Tải lại báo cáo
+            </button>
+          </div>
         </div>
+        {exportError && <p role="alert" className="feedback feedback-error">{exportError}</p>}
         <p className="muted-text">Số liệu hiện tại của các tài sản phù hợp bộ lọc.</p>
         <div className="filter-row">
           <div className="report-filter">
