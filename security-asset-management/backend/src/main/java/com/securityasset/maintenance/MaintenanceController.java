@@ -34,4 +34,15 @@ public class MaintenanceController {
         Maintenance result = service.create(request);
         return ResponseEntity.created(URI.create("/api/maintenances/" + result.id())).body(result);
     }
+
+    @PutMapping("/{id}")
+    public Maintenance update(@PathVariable @Positive int id, @Valid @RequestBody MaintenanceRequest request) {
+        return service.update(id, request);
+    }
+
+    @DeleteMapping("/{id}")
+    public ResponseEntity<Void> delete(@PathVariable @Positive int id) {
+        service.delete(id);
+        return ResponseEntity.noContent().build();
+    }
 }

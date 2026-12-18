@@ -1,4 +1,4 @@
-"""Integration checks for the core schema and one-time migration (Python stdlib + Docker)."""
+"""Integration checks for the core schema, catalog and additive seed migrations (Python stdlib + Docker)."""
 import argparse
 import re
 import secrets
@@ -137,6 +137,59 @@ def business_checks(database):
     check("deleting user clears assignment and preserves records" + suffix, result == "1\n1")
 
 
+def full_records(database):
+    return tuple(sql(f"SELECT * FROM {table} ORDER BY id", database) for table in TABLES)
+
+
+def catalog_checks(database, expanded=True):
+    suffix = " [" + database + "]"
+    codes = sql("SELECT code FROM categories ORDER BY code", database).splitlines()
+    expected = ["ACC", "CAM", "FIRE", "NET", "REC", "SEC", "SEN", "UPS"]
+    if expanded:
+        expected += ["COM", "SPC", "SRV"]
+    check("catalog has all expected category codes" + suffix, codes == sorted(expected))
+    check("new catalog names and intervals" + suffix,
+          sql("SELECT code,name,maintenance_interval_days FROM categories "
+              "WHERE code IN ('REC','UPS','FIRE') ORDER BY code", database)
+          == "FIRE\tThiết bị báo cháy\t30\nREC\tĐầu ghi hình\t180\nUPS\tBộ lưu điện\t90")
+    check("catalog extension keeps existing asset classifications" + suffix,
+          sql("SELECT a.asset_code,c.code FROM assets a JOIN categories c ON c.id=a.category_id "
+              "WHERE a.asset_code IN ('NET-012','NET-013') ORDER BY a.asset_code", database)
+          == "NET-012\tNET\nNET-013\tNET")
+
+
+def preserves_records(before, after):
+    return all(set(old.splitlines()).issubset(set(new.splitlines())) for old, new in zip(before, after))
+
+
+def seed_checks(database):
+    suffix = " [" + database + "]"
+    counts = sql("SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM categories),"
+                 "(SELECT COUNT(*) FROM assets),(SELECT COUNT(*) FROM maintenances)", database)
+    check("expanded seed counts 5 users / 11 categories / 50 assets / 20 maintenances" + suffix,
+          counts == "5\t11\t50\t20")
+    check("all eleven categories contain demo equipment" + suffix,
+          sql("SELECT COUNT(DISTINCT category_id) FROM assets", database) == "11")
+    check("server communication and specialized catalog names and intervals" + suffix,
+          sql("SELECT code,name,maintenance_interval_days FROM categories "
+              "WHERE code IN ('SRV','COM','SPC') ORDER BY code", database)
+          == "COM\tTruyền tin\t90\nSPC\tChuyên dụng\t90\nSRV\tMáy chủ\t90")
+    check("35 added assets include management purchase and warranty details" + suffix,
+          sql("SELECT COUNT(*) FROM assets WHERE serial LIKE 'DEMO-%' "
+              "AND assigned_user_id IS NOT NULL AND location IS NOT NULL AND description IS NOT NULL "
+              "AND manufacturer IS NOT NULL AND model IS NOT NULL AND supplier IS NOT NULL "
+              "AND purchase_price > 0 AND warranty_expiry_date >= purchase_date", database) == "35")
+    check("seed covers all asset and maintenance statuses and maintenance types" + suffix,
+          sql("SELECT COUNT(DISTINCT status) FROM assets", database) == "3"
+          and sql("SELECT COUNT(DISTINCT status),COUNT(DISTINCT maintenance_type) FROM maintenances", database) == "3\t4")
+    check("new categories have linked maintenance history" + suffix,
+          sql("SELECT COUNT(DISTINCT c.code) FROM maintenances m JOIN assets a ON a.id=m.asset_id "
+              "JOIN categories c ON c.id=a.category_id WHERE c.code IN ('SRV','COM','SPC')", database) == "3")
+    check("all seeded maintenance technicians are active technicians" + suffix,
+          sql("SELECT COUNT(*) FROM maintenances m LEFT JOIN users u ON u.id=m.technician_id "
+              "WHERE u.id IS NULL OR u.role <> 'technician' OR u.is_active <> TRUE", database) == "0")
+
+
 created = False
 try:
     print("Starting isolated MySQL container: " + container, flush=True)
@@ -160,11 +213,11 @@ try:
     print("MySQL " + sql("SELECT VERSION()", database=None), flush=True)
     init = (ROOT / "database/init.sql").read_text(encoding="utf-8")
     migration = (ROOT / "database/migrations/001_complete_core_schema.sql").read_text(encoding="utf-8")
+    catalog_migration = (ROOT / "database/migrations/002_expand_security_categories.sql").read_text(encoding="utf-8")
+    seed_migration = (ROOT / "database/migrations/003_expand_demo_seed.sql").read_text(encoding="utf-8")
     legacy = (ROOT / "database/tests/fixtures/legacy-init.sql").read_text(encoding="utf-8")
     sql(init, database=None)
-    counts = sql("SELECT (SELECT COUNT(*) FROM users),(SELECT COUNT(*) FROM categories),"
-                 "(SELECT COUNT(*) FROM assets),(SELECT COUNT(*) FROM maintenances)")
-    check("seed counts 5 users / 5 categories / 15 assets / 6 maintenances", counts == "5\t5\t15\t6")
+    seed_checks("security_asset_db")
     check("exactly four core tables", sql("SELECT COUNT(*) FROM information_schema.TABLES "
           "WHERE TABLE_SCHEMA='security_asset_db'") == "4")
     check("Vietnamese round trip", sql("SELECT full_name FROM users WHERE username='tech_nguyena'") == "Nguyễn Văn A")
@@ -172,6 +225,17 @@ try:
     check("valid bcrypt demo hash format", all(re.fullmatch(r"\$2b\$12\$[./A-Za-z0-9]{53}", value) for value in hashes))
     fresh_signature = signature("security_asset_db")
     business_checks("security_asset_db")
+    catalog_checks("security_asset_db")
+    fresh_records = full_records("security_asset_db")
+    sql(catalog_migration, database=None)
+    sql(catalog_migration, database=None)
+    check("catalog migration is a no-op on current fresh seed",
+          full_records("security_asset_db") == fresh_records)
+    sql(seed_migration, database=None)
+    sql(seed_migration, database=None)
+    check("seed migration is a no-op on the expanded fresh database including timestamps",
+          full_records("security_asset_db") == fresh_records)
+
 
     # Schema checks remain independent of the backend implementation.
     # Actual HTTP compatibility is covered by backend/scripts/verify_api.py.
@@ -179,11 +243,11 @@ try:
              "JOIN categories c ON c.id=a.category_id "
              "ORDER BY a.created_at DESC, a.id DESC")
     api_result = sql(query, headers=True).splitlines()
-    check("category JOIN returns 15 assets and category label",
-          len(api_result) == 16 and "category" in api_result[0].split("\t"))
+    check("category JOIN returns 50 assets and category label",
+          len(api_result) == 51 and "category" in api_result[0].split("\t"))
     sql(init, database=None)
     check("seed replay does not duplicate rows",
-          sql("SELECT COUNT(*) FROM assets") == "15" and sql("SELECT COUNT(*) FROM maintenances") == "6")
+          sql("SELECT COUNT(*) FROM assets") == "50" and sql("SELECT COUNT(*) FROM maintenances") == "20")
 
     migrated_db = "legacy_schema_test"
     sql(legacy.replace("security_asset_db", migrated_db), database=None)
@@ -206,6 +270,103 @@ try:
     check("API reads renamed category after migration",
           len(migrated_api) == 16 and any("Camera cập nhật" in line for line in migrated_api[1:]))
     business_checks(migrated_db)
+
+    before_catalog = full_records(migrated_db)
+    original_categories = sql("SELECT * FROM categories ORDER BY id", migrated_db)
+    sql(catalog_migration.replace("security_asset_db", migrated_db), database=None)
+    after_catalog = full_records(migrated_db)
+    check("catalog migration preserves users assets and maintenance including timestamps",
+          before_catalog[0] == after_catalog[0] and before_catalog[2:] == after_catalog[2:])
+    check("catalog migration preserves all original category data",
+          sql("SELECT * FROM categories WHERE code IN ('CAM','ACC','SEN','NET','SEC') ORDER BY id",
+              migrated_db) == original_categories)
+    check("catalog migration does not change schema", signature(migrated_db) == fresh_signature)
+    catalog_checks(migrated_db, expanded=False)
+    sql(catalog_migration.replace("security_asset_db", migrated_db), database=None)
+    check("catalog migration is idempotent on upgraded legacy data",
+          full_records(migrated_db) == after_catalog)
+
+    before_seed = full_records(migrated_db)
+    sql(seed_migration.replace("security_asset_db", migrated_db), database=None)
+    after_seed = full_records(migrated_db)
+    check("seed migration preserves every legacy record including timestamps",
+          preserves_records(before_seed, after_seed))
+    check("seed migration leaves schema unchanged", signature(migrated_db) == fresh_signature)
+    seed_checks(migrated_db)
+    catalog_checks(migrated_db)
+    sql(seed_migration.replace("security_asset_db", migrated_db), database=None)
+    check("seed migration is idempotent on upgraded legacy data", full_records(migrated_db) == after_seed)
+
+    custom_db = "custom_catalog_test"
+    sql(legacy.replace("security_asset_db", custom_db), database=None)
+    sql(migration.replace("security_asset_db", custom_db), database=None)
+    sql("INSERT INTO categories (code,name,description,maintenance_interval_days) VALUES "
+        "('REC','Đầu ghi tùy chỉnh','Mô tả giữ nguyên',365),"
+        "('ALT-UPS','Bộ lưu điện','Nguồn điện tùy chỉnh',45);", custom_db)
+    custom_before = full_records(custom_db)
+    custom_categories = sql("SELECT * FROM categories ORDER BY id", custom_db)
+    sql(catalog_migration.replace("security_asset_db", custom_db), database=None)
+    custom_after = full_records(custom_db)
+    check("catalog migration preserves conflicting code and name including timestamps",
+          sql("SELECT * FROM categories WHERE code <> 'FIRE' ORDER BY id", custom_db)
+          == custom_categories)
+    check("catalog migration skips duplicate names under other codes",
+          sql("SELECT COUNT(*) FROM categories WHERE code='UPS'", custom_db) == "0"
+          and sql("SELECT COUNT(*) FROM categories WHERE name='Bộ lưu điện'", custom_db) == "1")
+    check("catalog migration inserts remaining nonconflicting category",
+          sql("SELECT name,maintenance_interval_days FROM categories WHERE code='FIRE'", custom_db)
+          == "Thiết bị báo cháy\t30")
+    check("catalog migration leaves other core records untouched with conflicts",
+          custom_before[0] == custom_after[0] and custom_before[2:] == custom_after[2:])
+    sql(catalog_migration.replace("security_asset_db", custom_db), database=None)
+    check("catalog conflict handling is idempotent", full_records(custom_db) == custom_after)
+
+    custom_seed_db = "custom_seed_test"
+    sql(legacy.replace("security_asset_db", custom_seed_db), database=None)
+    sql(migration.replace("security_asset_db", custom_seed_db), database=None)
+    sql(catalog_migration.replace("security_asset_db", custom_seed_db), database=None)
+    sql("INSERT INTO categories (code,name,description,maintenance_interval_days) VALUES "
+        "('SRV','Máy chủ tùy chỉnh','Giữ cấu hình riêng',365),"
+        "('ALT-COM','Truyền tin','Danh mục tên trùng giữ nguyên',45); "
+        "INSERT INTO assets (asset_code,name,category_id,status,description) "
+        "SELECT 'CAM-005','Thiết bị riêng trùng mã',id,'broken','Không ghi đè tài sản' "
+        "FROM categories WHERE code='CAM'; "
+        "INSERT INTO maintenances (maintenance_code,asset_id,title,scheduled_date,status,notes) "
+        "SELECT 'MNT-007',id,'Phiếu riêng trùng mã','2026-12-31','pending','Giữ lịch sử riêng' "
+        "FROM assets WHERE asset_code='CAM-001';", custom_seed_db)
+    before_custom_seed = full_records(custom_seed_db)
+    sql(seed_migration.replace("security_asset_db", custom_seed_db), database=None)
+    after_custom_seed = full_records(custom_seed_db)
+    check("seed conflicts preserve all existing records and timestamps",
+          preserves_records(before_custom_seed, after_custom_seed))
+    check("seed skips conflicting category name and retains custom code settings",
+          sql("SELECT COUNT(*) FROM categories WHERE code='COM'", custom_seed_db) == "0"
+          and sql("SELECT name,maintenance_interval_days FROM categories WHERE code='SRV'", custom_seed_db)
+          == "Máy chủ tùy chỉnh\t365")
+    check("seed only inserts assets whose category codes are available",
+          sql("SELECT COUNT(*) FROM assets WHERE asset_code LIKE 'COM-%'", custom_seed_db) == "0"
+          and sql("SELECT COUNT(*) FROM assets WHERE asset_code LIKE 'SPC-%'", custom_seed_db) == "3")
+    check("seed does not attach demo maintenance to a conflicting custom asset",
+          sql("SELECT COUNT(*) FROM maintenances WHERE maintenance_code='MNT-017'", custom_seed_db) == "0")
+    check("seed inserts only available nonconflicting maintenance fixtures",
+          sql("SELECT COUNT(*) FROM assets", custom_seed_db) == "47"
+          and sql("SELECT COUNT(*) FROM maintenances", custom_seed_db) == "17")
+    sql(seed_migration.replace("security_asset_db", custom_seed_db), database=None)
+    check("seed conflict handling remains idempotent", full_records(custom_seed_db) == after_custom_seed)
+
+    missing_technician_db = "missing_seed_technician"
+    sql(legacy.replace("security_asset_db", missing_technician_db), database=None)
+    sql(migration.replace("security_asset_db", missing_technician_db), database=None)
+    sql(catalog_migration.replace("security_asset_db", missing_technician_db), database=None)
+    sql("DELETE FROM users WHERE username='tech_nguyena'; "
+        "UPDATE users SET is_active=FALSE WHERE username='tech_tranb'; "
+        "UPDATE users SET role='staff' WHERE username='tech_lec';", missing_technician_db)
+    before_missing_technician = full_records(missing_technician_db)
+    sql(seed_migration.replace("security_asset_db", missing_technician_db), database=None)
+    check("seed tolerates missing inactive or reclassified demo technicians without overwriting users",
+          sql("SELECT COUNT(*) FROM maintenances WHERE maintenance_code >= 'MNT-007' "
+              "AND technician_id IS NULL", missing_technician_db) == "14"
+          and sql("SELECT * FROM users ORDER BY id", missing_technician_db) == before_missing_technician[0])
 
     blocked_db = "preflight_schema_test"
     sql(legacy.replace("security_asset_db", blocked_db), database=None)

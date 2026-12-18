@@ -64,20 +64,36 @@ public class MaintenanceRepository {
 
     public int insert(MaintenanceRequest request) {
         var key = new GeneratedKeyHolder();
-        jdbc.sql("""
+        bind(jdbc.sql("""
                 INSERT INTO maintenances (maintenance_code, asset_id, technician_id, title,
                 maintenance_type, scheduled_date, completed_date, status, cost, notes,
                 service_provider, result)
                 VALUES (:code, :assetId, :technicianId, :title, :type, :scheduledDate,
                 :completedDate, :status, :cost, :notes, :provider, :result)
-                """)
-                .param("code", request.maintenanceCode()).param("assetId", request.assetId())
+                """), request).update(key, "id");
+        return key.getKey().intValue();
+    }
+
+    public int update(int id, MaintenanceRequest request) {
+        return bind(jdbc.sql("""
+                UPDATE maintenances SET maintenance_code = :code, asset_id = :assetId,
+                technician_id = :technicianId, title = :title, maintenance_type = :type,
+                scheduled_date = :scheduledDate, completed_date = :completedDate,
+                status = :status, cost = :cost, notes = :notes,
+                service_provider = :provider, result = :result WHERE id = :id
+                """), request).param("id", id).update();
+    }
+
+    public int delete(int id) {
+        return jdbc.sql("DELETE FROM maintenances WHERE id = :id").param("id", id).update();
+    }
+
+    private JdbcClient.StatementSpec bind(JdbcClient.StatementSpec statement, MaintenanceRequest request) {
+        return statement.param("code", request.maintenanceCode()).param("assetId", request.assetId())
                 .param("technicianId", request.technicianId()).param("title", request.title())
                 .param("type", request.maintenanceType()).param("scheduledDate", request.scheduledDate())
                 .param("completedDate", request.completedDate()).param("status", request.status())
                 .param("cost", request.cost()).param("notes", request.notes())
-                .param("provider", request.serviceProvider()).param("result", request.result())
-                .update(key, "id");
-        return key.getKey().intValue();
+                .param("provider", request.serviceProvider()).param("result", request.result());
     }
 }

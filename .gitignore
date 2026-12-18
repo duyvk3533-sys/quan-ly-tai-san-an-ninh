@@ -41,3 +41,10 @@ target/
 # Python verification artifacts
 __pycache__/
 *.pyc
+
+# Browser test artifacts
+playwright-report/
+test-results/
+
+# Local database backups
+security-asset-management/database/backups/

@@ -1,0 +1,21 @@
+.qr-print-page { max-width: 900px; margin: 0 auto; }
+.qr-print-page .print-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+.qr-print-page .print-toolbar h2 { margin: 0; }
+.qr-print-page .print-toolbar p { margin: 6px 0 0; }
+.qr-print-page .row-actions { flex-wrap: wrap; }
+.qr-print-page .qr-label { width: min(320px, 100%); margin: 0 auto; padding: 16px; border: 1px solid #cbd5e1; border-radius: 8px; background: white; color: #000; text-align: center; break-inside: avoid; }
+.qr-print-page .qr-label img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; }
+.qr-print-page .qr-label-code { display: block; margin-top: 8px; overflow-wrap: anywhere; font-size: 1.1rem; }
+.qr-print-page .qr-label p { overflow-wrap: anywhere; margin: 8px 0 0; }
+@media print {
+  html, body, #root { height: auto; min-height: 0; background: #fff; }
+  .qr-print-shell { display: block; min-height: 0; }
+  .qr-print-shell .sidebar, .qr-print-shell .topbar, .qr-print-page .print-toolbar,
+  .qr-print-page .feedback, .qr-print-page .print-image-status { display: none !important; }
+  .qr-print-shell .main-panel, .qr-print-shell .content-area { display: block; padding: 0; margin: 0; background: #fff; }
+  .qr-print-shell .qr-print-page { width: auto; max-width: none; margin: 0; border: 0; border-radius: 0; padding: 0; box-shadow: none; background: #fff; }
+  .qr-print-page .qr-label { width: 68mm; padding: 4mm; border-radius: 0; }
+  .qr-print-page .qr-label img { width: 58mm; height: 58mm; margin: 0 auto; }
+  .qr-print-page .qr-label-code { font-size: 12pt; }
+  .qr-print-page .qr-label p { font-size: 10pt; }
+}

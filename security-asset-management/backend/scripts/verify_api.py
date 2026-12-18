@@ -28,6 +28,9 @@ PROJECT = Path(__file__).resolve().parents[1]
 SCHEMA = PROJECT.parent / "database" / "init.sql"
 JAR = PROJECT / "target" / "security-asset-api-0.0.1-SNAPSHOT.jar"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+EXPECTED_CATEGORY_CODES = {'CAM', 'ACC', 'SEN', 'NET', 'SEC', 'REC', 'UPS', 'FIRE', 'SRV', 'COM', 'SPC'}
+EXPECTED_ASSETS = 50
+EXPECTED_MAINTENANCES = 20
 
 
 def run(arguments, source=None, timeout=60):
@@ -242,14 +245,14 @@ class Verification:
         self.base_url = f"http://127.0.0.1:{app_port}"
         environment = os.environ.copy()
         # Override the caller's database/configuration values; use only this isolated database.
-        for key in ("SPRING_CONFIG_LOCATION", "SPRING_CONFIG_ADDITIONAL_LOCATION"):
+        for key in ("SPRING_CONFIG_LOCATION", "SPRING_CONFIG_ADDITIONAL_LOCATION", "SPRING_APPLICATION_JSON"):
             environment.pop(key, None)
         environment.update({
             "PORT": str(app_port), "SERVER_PORT": str(app_port), "SERVER_ADDRESS": "127.0.0.1",
             "DB_HOST": "127.0.0.1", "DB_PORT": str(self.db_port),
             "DB_NAME": "security_asset_db", "DB_USER": "api_test", "DB_PASS": self.password,
             "SPRING_CONFIG_IMPORT": "", "SPRING_PROFILES_ACTIVE": "",
-            "CORS_ALLOWED_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173",
+            "CORS_ALLOWED_ORIGINS": getattr(self, "allowed_origins", "http://localhost:5173,http://127.0.0.1:5173"),
             "SPRING_DATASOURCE_URL": (
                 f"jdbc:mysql://127.0.0.1:{self.db_port}/security_asset_db"
                 "?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&characterEncoding=UTF-8"
@@ -308,7 +311,7 @@ class Verification:
         categories, _ = self.expect("category collection", "GET", "/api/categories")
         assets, _ = self.expect("asset collection", "GET", "/api/assets")
         self.check("collections remain plain arrays", isinstance(categories, list) and isinstance(assets, list))
-        self.check("all seeded data is visible", len(categories) == 5 and len(assets) == 15)
+        self.check("all seeded data is visible", {item['code'] for item in categories} == EXPECTED_CATEGORY_CODES and len(assets) == EXPECTED_ASSETS)
         cam_category = next(item for item in categories if item["code"] == "CAM")
         cam_asset = next(item for item in assets if item["asset_code"] == "CAM-001")
         self.verify_qr("seeded asset QR", cam_asset)
@@ -556,7 +559,7 @@ class Verification:
         final_categories, _ = self.expect("final category collection", "GET", "/api/categories")
         final_assets, _ = self.expect("final asset collection", "GET", "/api/assets")
         self.check("seed rows survive CRUD and injection-like data",
-                   len(final_categories) == 5 and len(final_assets) == 15)
+                   {item['code'] for item in final_categories} == EXPECTED_CATEGORY_CODES and len(final_assets) == EXPECTED_ASSETS)
         self.check("four core tables remain intact",
                    self.mysql("SELECT COUNT(*) FROM information_schema.TABLES "
                               "WHERE TABLE_SCHEMA='security_asset_db'") == "4")
@@ -567,7 +570,7 @@ class Verification:
         assets, _ = self.expect("module baseline assets", "GET", "/api/assets")
         categories, _ = self.expect("module baseline categories", "GET", "/api/categories")
         history, _ = self.expect("seed maintenance list", "GET", "/api/maintenances")
-        self.check("seed maintenance count and joins", len(history) == 6 and all(
+        self.check("seed maintenance count and joins", len(history) == EXPECTED_MAINTENANCES and all(
             {"asset_code", "asset_name", "technician_name"} <= row.keys() for row in history))
         self.check("maintenance list order", history == sorted(
             history, key=lambda row: (row["scheduled_date"], row["id"]), reverse=True))
@@ -737,10 +740,10 @@ class Verification:
         self.expect("delete asset after test history cleanup", "DELETE", asset_path, status=204)
         self.expect_qr_error("deleted module asset QR by code", "/api/qr/" + update["asset_code"], 404)
         self.mysql("DELETE FROM users WHERE id=" + str(inactive_id))
-        self.check("seed maintenance and users preserved", self.mysql("SELECT COUNT(*) FROM maintenances") == "6"
+        self.check("seed maintenance and users preserved", self.mysql("SELECT COUNT(*) FROM maintenances") == str(EXPECTED_MAINTENANCES)
                    and self.mysql("SELECT COUNT(*) FROM users") == "5")
         final_assets, _ = self.expect("final module asset list", "GET", "/api/assets")
-        self.check("module tests clean their assets", len(final_assets) == 15)
+        self.check("module tests clean their assets", len(final_assets) == EXPECTED_ASSETS)
 
     def show_log_tail(self):
         if self.log_handle:
@@ -774,6 +777,7 @@ class Verification:
 
 
 def main():
+    from regression_cases import verify_maintenance_mutations, verify_reports
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql-image", default="mysql:8.0")
     parser.add_argument("--skip-build", action="store_true", help="Use the already packaged JAR.")
@@ -789,6 +793,8 @@ def main():
             verification.start_application()
             verification.verify()
             verification.verify_modules()
+            verify_maintenance_mutations(verification)
+            verify_reports(verification)
             print(f"All {verification.count} HTTP/API checks passed.", flush=True)
         except BaseException:
             verification.show_log_tail()

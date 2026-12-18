@@ -29,6 +29,26 @@ public class MaintenanceService {
 
     @Transactional
     public Maintenance create(MaintenanceRequest request) {
+        validateReferences(request);
+        return get(repository.insert(request));
+    }
+
+    @Transactional
+    public Maintenance update(int id, MaintenanceRequest request) {
+        get(id);
+        validateReferences(request);
+        repository.update(id, request);
+        return get(id);
+    }
+
+    @Transactional
+    public void delete(int id) {
+        if (repository.delete(id) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy phiếu bảo trì.");
+        }
+    }
+
+    private void validateReferences(MaintenanceRequest request) {
         if (assets.findById(request.assetId()).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Tài sản không tồn tại.");
         }
@@ -36,6 +56,5 @@ public class MaintenanceService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Người thực hiện phải là kỹ thuật viên đang hoạt động.");
         }
-        return get(repository.insert(request));
     }
 }
