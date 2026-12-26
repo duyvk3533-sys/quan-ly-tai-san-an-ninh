@@ -4,10 +4,15 @@ import com.securityasset.asset.Asset;
 import com.securityasset.asset.AssetRepository;
 import com.securityasset.maintenance.Maintenance;
 import com.securityasset.maintenance.MaintenanceRepository;
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +47,35 @@ public class ReportService {
         return new OverviewReport(
                 Instant.now(), new OverviewReport.AssetCounts(total, active, maintenance, broken),
                 categories, maintenanceSummary);
+    }
+
+    public ExpiringWarrantyReport expiringWarranties(int days, Integer categoryId) {
+        Instant generatedAt = Instant.now();
+        LocalDate asOf = generatedAt.atZone(ZoneOffset.UTC).toLocalDate();
+        LocalDate throughDate = asOf.plusDays(days);
+        var rows = repository.expiringWarranties(asOf, throughDate, categoryId);
+        return new ExpiringWarrantyReport(generatedAt, asOf, days, throughDate, rows.size(), rows);
+    }
+
+    public MaintenanceCostReport maintenanceCosts(
+            Integer categoryId, Integer assetId, String status, LocalDate fromDate, LocalDate toDate) {
+        if (fromDate != null && toDate != null && fromDate.isAfter(toDate)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Ngày bắt đầu không được sau ngày kết thúc.");
+        }
+        Instant generatedAt = Instant.now();
+        var rows = repository.maintenanceCosts(categoryId, assetId, status, fromDate, toDate);
+        var byStatus = List.of("pending", "in-progress", "done").stream()
+                .map(value -> rows.stream().filter(row -> value.equals(row.status())).findFirst()
+                        .orElse(new MaintenanceCostReport.StatusCost(value, 0, new BigDecimal("0.00"))))
+                .toList();
+        long count = 0;
+        BigDecimal totalCost = new BigDecimal("0.00");
+        for (var row : byStatus) {
+            count += row.count();
+            totalCost = totalCost.add(row.totalCost());
+        }
+        return new MaintenanceCostReport(generatedAt, count, totalCost, "VND", byStatus);
     }
 
     public byte[] exportAssetsCsv(Integer categoryId, String status) {

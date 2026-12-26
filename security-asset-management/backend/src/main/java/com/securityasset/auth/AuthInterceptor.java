@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.HandlerMapping;
 
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
@@ -25,7 +26,9 @@ public class AuthInterceptor implements HandlerInterceptor {
         if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        String path = request.getRequestURI();
+        // Use Spring's matched route, which has already resolved encoded and matrix paths.
+        Object matchedPattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
+        String path = matchedPattern instanceof String pattern ? pattern : request.getRequestURI();
         String method = request.getMethod().toUpperCase();
         String token = extractToken(request, method, path);
         JwtService.TokenClaims claims = jwt.verify(token)
@@ -61,6 +64,13 @@ public class AuthInterceptor implements HandlerInterceptor {
     }
 
     private static void enforceRole(String role, String method, String path) {
+        if (path.startsWith("/api/users")) {
+            if (!"admin".equals(role)) {
+                throw new ResponseStatusException(
+                        HttpStatus.FORBIDDEN, "Chỉ quản trị viên (admin) mới được quản lý người dùng.");
+            }
+            return;
+        }
         if (path.startsWith("/api/reports/export")) {
             if (!"admin".equals(role)) {
                 throw new ResponseStatusException(
