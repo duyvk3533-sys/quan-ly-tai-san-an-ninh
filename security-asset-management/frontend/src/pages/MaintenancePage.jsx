@@ -58,6 +58,8 @@ export default function MaintenancePage() {
   const [detailError, setDetailError] = useState('');
   const [notice, setNotice] = useState('');
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [editingTechId, setEditingTechId] = useState(null);
   const [form, setForm] = useState(blankForm);
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -134,10 +136,52 @@ export default function MaintenancePage() {
   useDialogFocus(showForm, saving, () => setShowForm(false));
 
   const openForm = () => {
+    setEditingId(null);
+    setEditingTechId(null);
     setForm({ ...blankForm(), asset_id: assetFilter });
     setFormError('');
     setNotice('');
     setShowForm(true);
+  };
+
+  const openEdit = (item, markDone = false) => {
+    const today = new Date().toISOString().slice(0, 10);
+    const nextStatus = markDone ? 'done' : item.status;
+    setEditingId(item.id);
+    setEditingTechId(item.technician_id ?? null);
+    setForm({
+      maintenance_code: item.maintenance_code,
+      asset_id: String(item.asset_id),
+      title: item.title,
+      maintenance_type: item.maintenance_type,
+      scheduled_date: item.scheduled_date || '',
+      completed_date: nextStatus === 'done' ? (item.completed_date || today) : '',
+      status: nextStatus,
+      cost: String(item.cost ?? '0.00'),
+      notes: item.notes || '',
+      service_provider: item.service_provider || '',
+      result: item.result || '',
+    });
+    setFormError('');
+    setNotice('');
+    setShowForm(true);
+  };
+
+  const deleteMaintenance = async (item) => {
+    if (saving || !window.confirm(`Xóa phiếu bảo trì "${item.maintenance_code}"?`)) return;
+    setSaving(true);
+    setListError('');
+    setNotice('');
+    try {
+      await api.delete(`/maintenances/${item.id}`);
+      setSelectedId(null);
+      setRevision((v) => v + 1);
+      setNotice(`Đã xóa phiếu ${item.maintenance_code}.`);
+    } catch (error) {
+      setListError(getApiError(error));
+    } finally {
+      setSaving(false);
+    }
   };
 
   const changeField = (event) => {
@@ -168,10 +212,10 @@ export default function MaintenancePage() {
     setSaving(true);
     setFormError('');
     try {
-      const { data } = await api.post('/maintenances', {
+      const payload = {
         maintenance_code: code,
         asset_id: Number(form.asset_id),
-        technician_id: null,
+        technician_id: editingId ? editingTechId : null,
         title,
         maintenance_type: form.maintenance_type,
         scheduled_date: form.scheduled_date,
@@ -181,14 +225,21 @@ export default function MaintenancePage() {
         notes: optionalText(form.notes),
         service_provider: optionalText(form.service_provider),
         result: optionalText(form.result),
-      }, { signal: controller.signal });
+      };
+      const { data } = editingId
+        ? await api.put(`/maintenances/${editingId}`, payload, { signal: controller.signal })
+        : await api.post('/maintenances', payload, { signal: controller.signal });
       if (controller.signal.aborted) return;
       setShowForm(false);
-      setAssetFilter('');
-      setStatusFilter('');
+      if (!editingId) {
+        setAssetFilter('');
+        setStatusFilter('');
+      }
       setSelectedId(data.id);
       setRevision((value) => value + 1);
-      setNotice(`Đã tạo phiếu ${data.maintenance_code} cho tài sản ${data.asset_code}.`);
+      setNotice(editingId
+        ? `Đã cập nhật phiếu ${data.maintenance_code}.`
+        : `Đã tạo phiếu ${data.maintenance_code} cho tài sản ${data.asset_code}.`);
     } catch (error) {
       if (!controller.signal.aborted) setFormError(getApiError(error));
     } finally {
@@ -258,7 +309,22 @@ export default function MaintenancePage() {
       </section>
 
       <section className="panel detail-panel" aria-label="Chi tiết phiếu bảo trì" aria-busy={detailLoading}>
-        <div className="panel-header"><h2>Chi tiết phiếu</h2></div>
+        <div className="panel-header">
+          <h2>Chi tiết phiếu</h2>
+          {detail && (
+            <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+              {hasRole('admin', 'technician') && detail.status !== 'done' && (
+                <button type="button" className="primary-button" disabled={saving} onClick={() => openEdit(detail, true)}>Hoàn tất</button>
+              )}
+              {hasRole('admin', 'technician') && (
+                <button type="button" className="secondary-button" disabled={saving} onClick={() => openEdit(detail, false)}>Sửa</button>
+              )}
+              {hasRole('admin') && (
+                <button type="button" className="table-button danger-button" disabled={saving} onClick={() => deleteMaintenance(detail)}>Xóa</button>
+              )}
+            </div>
+          )}
+        </div>
         {detailLoading && <p role="status" className="muted-text">Đang tải chi tiết…</p>}
         {detailError && <p role="alert" className="feedback feedback-error">{detailError}</p>}
         {!detailLoading && !detailError && !detail && <p className="muted-text">Chọn một phiếu để xem chi tiết.</p>}
@@ -285,7 +351,7 @@ export default function MaintenancePage() {
         <div className="modal-overlay" onClick={() => { if (!saving) setShowForm(false); }}>
           <div className="modal-box" role="dialog" aria-modal="true" aria-labelledby="maintenance-form-title" onClick={(event) => event.stopPropagation()}>
             <div className="panel-header">
-              <div><p className="eyebrow">Bảo trì</p><h2 id="maintenance-form-title">Tạo phiếu bảo trì</h2></div>
+              <div><p className="eyebrow">Bảo trì</p><h2 id="maintenance-form-title">{editingId ? 'Cập nhật phiếu bảo trì' : 'Tạo phiếu bảo trì'}</h2></div>
               <button type="button" className="icon-button" aria-label="Đóng form bảo trì" onClick={() => setShowForm(false)} disabled={saving}>✕</button>
             </div>
             <form className="asset-form" onSubmit={createMaintenance} aria-busy={saving}>
@@ -313,7 +379,7 @@ export default function MaintenancePage() {
               <label>Kết quả<textarea name="result" value={form.result} onChange={changeField} maxLength={16000} rows={3} disabled={saving} /></label>
               <div className="modal-actions">
                 <button type="button" className="secondary-button" onClick={() => setShowForm(false)} disabled={saving}>Hủy</button>
-                <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Đang lưu…' : 'Tạo phiếu'}</button>
+                <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Đang lưu…' : (editingId ? 'Lưu thay đổi' : 'Tạo phiếu')}</button>
               </div>
             </form>
           </div>

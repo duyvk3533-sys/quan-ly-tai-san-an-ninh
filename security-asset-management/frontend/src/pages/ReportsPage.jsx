@@ -4,9 +4,9 @@ import { hasRole } from '../services/auth';
 import './ReportsPage.css';
 
 const assetStates = [
-  ['active', 'Đang hoạt động', ''],
-  ['maintenance', 'Đang bảo trì', 'warning'],
-  ['broken', 'Hỏng', 'danger'],
+  ['active', 'Đang hoạt động', '', '#22c55e'],
+  ['maintenance', 'Đang bảo trì', 'warning', '#f59e0b'],
+  ['broken', 'Hỏng', 'danger', '#ef4444'],
 ];
 const maintenanceStates = [
   ['pending', 'Chờ xử lý', 'status-warning'],
@@ -14,10 +14,14 @@ const maintenanceStates = [
   ['done', 'Hoàn tất', 'status-success'],
 ];
 
+const formatVnd = (value) =>
+  value == null ? '0 VND' : `${Number(value).toLocaleString('vi-VN')} VND`;
+
 export default function ReportsPage() {
-  const [data, setData] = useState({ report: null, categories: [] });
+  const [data, setData] = useState({ report: null, categories: [], costs: null, warranties: null });
   const [categoryId, setCategoryId] = useState('');
   const [assetStatus, setAssetStatus] = useState('');
+  const [warrantyDays, setWarrantyDays] = useState('90');
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -60,11 +64,21 @@ export default function ReportsPage() {
     Promise.all([
       api.get('/reports/overview', { params, signal: controller.signal }),
       api.get('/categories', { signal: controller.signal }),
+      api.get('/reports/maintenance-costs', {
+        params: { category_id: categoryId || undefined },
+        signal: controller.signal,
+      }),
+      api.get('/reports/expiring-warranties', {
+        params: { days: Number(warrantyDays), category_id: categoryId || undefined },
+        signal: controller.signal,
+      }),
     ])
-      .then(([report, categories]) => {
+      .then(([report, categories, costs, warranties]) => {
         if (!controller.signal.aborted) setData({
           report: report.data,
           categories: categories.data,
+          costs: costs.data,
+          warranties: warranties.data,
         });
       })
       .catch((err) => {
@@ -74,9 +88,10 @@ export default function ReportsPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [categoryId, assetStatus, revision]);
+  }, [categoryId, assetStatus, warrantyDays, revision]);
 
-  const report = data.report;
+  const { report, costs, warranties } = data;
+  const maxCategoryTotal = Math.max(1, ...(report?.categories?.map((g) => g.total) || [1]));
 
   return (
     <div className="reports-page">
@@ -84,35 +99,20 @@ export default function ReportsPage() {
         <div className="panel-header">
           <div>
             <p className="eyebrow">Báo cáo</p>
-            <h2 id="reports-heading">Báo cáo tổng quan</h2>
+            <h2 id="reports-heading">Báo cáo tổng quan &amp; Cảnh báo</h2>
           </div>
           <div className="row-actions" style={{ flexWrap: 'wrap' }}>
             {hasRole('admin') && (
               <>
-                <button
-                  type="button"
-                  className="primary-button"
-                  disabled={loading || !!exporting}
-                  onClick={() => downloadCsv('assets')}
-                >
+                <button type="button" className="primary-button" disabled={loading || !!exporting} onClick={() => downloadCsv('assets')}>
                   {exporting === 'assets' ? 'Đang xuất...' : 'Xuất CSV tài sản'}
                 </button>
-                <button
-                  type="button"
-                  className="secondary-button"
-                  disabled={loading || !!exporting}
-                  onClick={() => downloadCsv('maintenances')}
-                >
+                <button type="button" className="secondary-button" disabled={loading || !!exporting} onClick={() => downloadCsv('maintenances')}>
                   {exporting === 'maintenances' ? 'Đang xuất...' : 'Xuất CSV bảo trì'}
                 </button>
               </>
             )}
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={loading}
-              onClick={() => setRevision((value) => value + 1)}
-            >
+            <button type="button" className="secondary-button" disabled={loading} onClick={() => setRevision((value) => value + 1)}>
               Tải lại báo cáo
             </button>
           </div>
@@ -122,13 +122,7 @@ export default function ReportsPage() {
         <div className="filter-row">
           <div className="report-filter">
             <label htmlFor="report-category">Danh mục báo cáo</label>
-            <select
-              id="report-category"
-              className="search-input"
-              value={categoryId}
-              disabled={loading && data.categories.length === 0}
-              onChange={(event) => setCategoryId(event.target.value)}
-            >
+            <select id="report-category" className="search-input" value={categoryId} disabled={loading && data.categories.length === 0} onChange={(e) => setCategoryId(e.target.value)}>
               <option value="">Tất cả danh mục</option>
               {data.categories.map((category) => (
                 <option key={category.id} value={category.id}>{category.name}</option>
@@ -137,16 +131,19 @@ export default function ReportsPage() {
           </div>
           <div className="report-filter">
             <label htmlFor="report-status">Trạng thái tài sản báo cáo</label>
-            <select
-              id="report-status"
-              className="search-input"
-              value={assetStatus}
-              onChange={(event) => setAssetStatus(event.target.value)}
-            >
+            <select id="report-status" className="search-input" value={assetStatus} onChange={(e) => setAssetStatus(e.target.value)}>
               <option value="">Tất cả trạng thái</option>
               {assetStates.map(([value, label]) => (
                 <option key={value} value={value}>{label}</option>
               ))}
+            </select>
+          </div>
+          <div className="report-filter">
+            <label htmlFor="report-warranty-days">Cảnh báo bảo hành trong</label>
+            <select id="report-warranty-days" className="search-input" value={warrantyDays} onChange={(e) => setWarrantyDays(e.target.value)}>
+              <option value="30">30 ngày tới</option>
+              <option value="60">60 ngày tới</option>
+              <option value="90">90 ngày tới</option>
             </select>
           </div>
         </div>
@@ -173,45 +170,67 @@ export default function ReportsPage() {
                 <div className={'stat-card ' + tone} key={value}>
                   <span>{label}</span>
                   <strong>{report.assets[value]}</strong>
-                  <small>Theo bộ lọc hiện tại</small>
+                  <small>{report.assets.total ? Math.round((report.assets[value] / report.assets.total) * 100) : 0}% tổng thiết bị</small>
                 </div>
               ))}
             </div>
           </section>
 
-          {report.assets.total === 0 && (
-            <p role="status" className="muted-text">Không có tài sản phù hợp bộ lọc.</p>
-          )}
-
-          <section className="panel" aria-labelledby="category-report-heading">
+          <section className="panel" aria-labelledby="chart-heading">
             <div className="panel-header">
-              <h2 id="category-report-heading">Thống kê tài sản theo danh mục</h2>
+              <h2 id="chart-heading">Biểu đồ phân bổ thiết bị theo danh mục</h2>
+              {costs && (
+                <span>Tổng chi phí bảo trì: <strong>{formatVnd(costs.total_cost)}</strong> ({costs.total_maintenances} phiếu)</span>
+              )}
             </div>
-            {report.categories.length === 0 ? (
-              <p className="muted-text">Chưa có danh mục thiết bị.</p>
+            <div style={{ display: 'grid', gap: 10 }}>
+              {report.categories.map((group) => {
+                const pct = Math.round((group.total / maxCategoryTotal) * 100);
+                return (
+                  <div key={group.category_id} style={{ display: 'grid', gridTemplateColumns: '170px 1fr 90px', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontWeight: 600, fontSize: 13 }}>{group.category}</span>
+                    <div style={{ background: '#e2e8f0', borderRadius: 999, height: 14, overflow: 'hidden' }}>
+                      <div style={{ width: `${pct}%`, background: 'linear-gradient(90deg, #2563eb, #3b82f6)', height: '100%', borderRadius: 999 }} />
+                    </div>
+                    <span style={{ textAlign: 'right', fontSize: 13, color: '#334155' }}><strong>{group.total}</strong> thiết bị</span>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="panel" aria-labelledby="warranty-heading">
+            <div className="panel-header">
+              <h2 id="warranty-heading">Cảnh báo thiết bị sắp hết bảo hành ({warranties?.days || warrantyDays} ngày tới)</h2>
+              <span className={'status ' + ((warranties?.total || 0) > 0 ? 'status-warning' : 'status-success')}>
+                {warranties?.total || 0} thiết bị
+              </span>
+            </div>
+            {!warranties?.assets?.length ? (
+              <p className="muted-text">Không có thiết bị nào sắp hết hạn bảo hành trong khoảng thời gian đã chọn.</p>
             ) : (
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Danh mục</th><th>Tổng</th><th>Hoạt động</th><th>Bảo trì</th><th>Hỏng</th>
+                      <th>Mã TS</th><th>Tên thiết bị</th><th>Danh mục</th><th>Ngày hết bảo hành</th><th>Còn lại</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {report.categories.map((group) => (
-                      <tr key={group.category_id}>
-                        <td>{group.category}</td><td>{group.total}</td><td>{group.active}</td>
-                        <td>{group.maintenance}</td><td>{group.broken}</td>
+                    {warranties.assets.map((item) => (
+                      <tr key={item.id}>
+                        <td><strong>{item.asset_code}</strong></td>
+                        <td>{item.name}</td>
+                        <td>{item.category}</td>
+                        <td>{item.warranty_expiry_date}</td>
+                        <td>
+                          <span className={'status ' + (item.days_remaining <= 15 ? 'status-danger' : 'status-warning')}>
+                            {item.days_remaining} ngày
+                          </span>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
-                  <tfoot>
-                    <tr>
-                      <th scope="row">Tổng cộng</th><td>{report.assets.total}</td>
-                      <td>{report.assets.active}</td><td>{report.assets.maintenance}</td>
-                      <td>{report.assets.broken}</td>
-                    </tr>
-                  </tfoot>
                 </table>
               </div>
             )}
@@ -219,22 +238,22 @@ export default function ReportsPage() {
 
           <section className="panel" aria-labelledby="maintenance-report-heading">
             <div className="panel-header">
-              <h2 id="maintenance-report-heading">Thống kê phiếu bảo trì</h2>
-              <span>Tổng phiếu: <strong>{report.maintenances.total}</strong></span>
+              <h2 id="maintenance-report-heading">Thống kê phiếu &amp; chi phí bảo trì</h2>
+              <span>Tổng: <strong>{report.maintenances.total} phiếu</strong>{costs ? ` • ${formatVnd(costs.total_cost)}` : ''}</span>
             </div>
-            <p className="muted-text">Các phiếu thuộc những tài sản phù hợp bộ lọc hiện tại.</p>
             <div className="report-maintenance-grid">
-              {maintenanceStates.map(([value, label, tone]) => (
-                <div className="report-maintenance-card" key={value}>
-                  <span className={'status ' + tone}>{label}</span>
-                  <strong>{report.maintenances[value]}</strong>
-                  <span>phiếu</span>
-                </div>
-              ))}
+              {maintenanceStates.map(([value, label, tone]) => {
+                const statusKey = value === 'in_progress' ? 'in-progress' : value;
+                const costEntry = costs?.by_status?.find((s) => s.status === statusKey);
+                return (
+                  <div className="report-maintenance-card" key={value}>
+                    <span className={'status ' + tone}>{label}</span>
+                    <strong>{report.maintenances[value]}</strong>
+                    <span>phiếu{costEntry ? ` • ${formatVnd(costEntry.total_cost)}` : ''}</span>
+                  </div>
+                );
+              })}
             </div>
-            {report.maintenances.total === 0 && (
-              <p className="muted-text">Chưa có phiếu bảo trì cho các tài sản này.</p>
-            )}
           </section>
 
           <p className="muted-text">

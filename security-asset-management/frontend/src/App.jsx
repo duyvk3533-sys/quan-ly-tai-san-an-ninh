@@ -7,6 +7,7 @@ import ScannerPage from './pages/ScannerPage';
 import MaintenancePage from './pages/MaintenancePage';
 import QrPrintPage from './pages/QrPrintPage';
 import ReportsPage from './pages/ReportsPage';
+import UsersPage from './pages/UsersPage';
 import LoginPage from './pages/LoginPage';
 import { clearAuth, getAuth, roleLabel } from './services/auth';
 
@@ -17,6 +18,7 @@ const navItems = [
   { to: '/scan', label: 'Quét QR', icon: '📷', roles: ['admin', 'technician', 'staff'] },
   { to: '/maintenance', label: 'Nhật ký bảo trì', icon: '🛠️', roles: ['admin', 'technician'] },
   { to: '/reports', label: 'Báo cáo', icon: '📊', roles: ['admin', 'technician'] },
+  { to: '/users', label: 'Quản lý tài khoản', icon: '👤', roles: ['admin'] },
 ];
 
 function RequireRole({ role, allowed, children }) {
@@ -115,6 +117,7 @@ function Layout() {
             <Route path="/scan" element={<ScannerPage />} />
             <Route path="/maintenance" element={<RequireRole role={user.role} allowed={['admin', 'technician']}><MaintenancePage /></RequireRole>} />
             <Route path="/reports" element={<RequireRole role={user.role} allowed={['admin', 'technician']}><ReportsPage /></RequireRole>} />
+            <Route path="/users" element={<RequireRole role={user.role} allowed={['admin']}><UsersPage /></RequireRole>} />
             <Route path="*" element={<div className="panel"><h2>Không tìm thấy trang</h2><NavLink to="/">Về tổng quan</NavLink></div>} />
           </Routes>
         </div>
