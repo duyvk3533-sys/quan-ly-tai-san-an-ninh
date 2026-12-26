@@ -88,6 +88,7 @@ class Verification:
         self.log_handle = None
         self.base_url = ""
         self.count = 0
+        self.auth_token = None
 
     def check(self, label, condition=True):
         if not condition:
@@ -108,9 +109,19 @@ class Verification:
             raise RuntimeError("MySQL command failed: " + result.stderr.replace(self.password, "<test-password>"))
         return result.stdout.strip()
 
+    def headers(self, accept, overrides=None):
+        result = {"Accept": accept}
+        if self.auth_token:
+            result["Authorization"] = "Bearer " + self.auth_token
+        for name, value in (overrides or {}).items():
+            if value is None:
+                result.pop(name, None)
+            else:
+                result[name] = value
+        return result
+
     def request(self, method, path, body=None, headers=None):
-        request_headers = {"Accept": "application/json"}
-        request_headers.update(headers or {})
+        request_headers = self.headers("application/json", headers)
         data = None
         if body is not None:
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -143,8 +154,7 @@ class Verification:
         return content, response_headers
 
     def request_binary(self, method, path, headers=None):
-        request_headers = {"Accept": "image/png"}
-        request_headers.update(headers or {})
+        request_headers = self.headers("image/png", headers)
         request = Request(self.base_url + path, method=method, headers=request_headers)
         try:
             response = urlopen(request, timeout=15)
@@ -297,9 +307,13 @@ class Verification:
             if self.java_process.poll() is not None:
                 raise RuntimeError("Spring Boot exited before becoming ready.")
             try:
-                status, _, _ = self.request("GET", "/api/categories")
-                if status == 200:
-                    return
+                status, login, _ = self.request("POST", "/api/auth/login", {
+                    "username": "admin", "password": "SecurityDemo2026!",
+                }, headers={"Authorization": None})
+                if status == 200 and isinstance(login, dict) and login.get("token"):
+                    self.auth_token = login["token"]
+                    if self.request("GET", "/api/categories")[0] == 200:
+                        return
             except (URLError, TimeoutError, ConnectionError, json.JSONDecodeError):
                 pass
             if time.monotonic() > deadline:
@@ -778,6 +792,7 @@ class Verification:
 
 def main():
     from regression_cases import verify_maintenance_mutations, verify_reports
+    from verify_report_users import verify_report_users
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mysql-image", default="mysql:8.0")
     parser.add_argument("--skip-build", action="store_true", help="Use the already packaged JAR.")
@@ -795,6 +810,7 @@ def main():
             verification.verify_modules()
             verify_maintenance_mutations(verification)
             verify_reports(verification)
+            verify_report_users(verification)
             print(f"All {verification.count} HTTP/API checks passed.", flush=True)
         except BaseException:
             verification.show_log_tail()
