@@ -149,3 +149,14 @@ Script dùng tiền tố riêng `RT-<token>` cho toàn bộ dữ liệu thử ng
 | `EXP-01` | Xuất CSV tài sản (đầy đủ & có lọc) | `GET /api/reports/export/assets` và `?category_id=1&status=active` | HTTP `200`, `text/csv`, có UTF-8 BOM (`EF BB BF`), đúng header tiếng Việt & số dòng | **PASS** |
 | `EXP-02` | Xuất CSV phiếu bảo trì | `GET /api/reports/export/maintenances` | HTTP `200`, `text/csv`, có UTF-8 BOM, đúng header tiếng Việt & số dòng | **PASS** |
 | `EXP-03` | Xuất CSV qua query `?token=...` | Gọi `/api/reports/export/assets?token=<staffToken>` và gọi không token | Có token trả `200 text/csv`; thiếu token trả `401` | **PASS** |
+
+---
+
+### I. Báo cáo nâng cao & Quản lý người dùng (`RPT`, `USR` — Tuần 8)
+
+| Mã TC | Tên kiểm thử | Đầu vào / Thao tác | Kết quả mong đợi | Trạng thái |
+| --- | --- | --- | --- | --- |
+| `RPT-01` | Cảnh báo thiết bị sắp hết bảo hành | `GET /api/reports/expiring-warranties?days=30\|90`, `days=10` (`400`), token `staff` (`403`) | Trả đúng danh sách thiết bị theo số ngày; sai tham số `400`; `staff` bị `403` | **PASS** |
+| `RPT-02` | Thống kê tổng chi phí bảo trì | `GET /api/reports/maintenance-costs`, token `staff` (`403`) | HTTP `200`, có `total_cost`, `currency=VND`, `by_status`; `staff` bị `403` | **PASS** |
+| `USR-01` | Phân quyền API quản lý người dùng | `GET /api/users` với token `admin`, `technician`, `staff` | `admin` nhận `200`; `technician` và `staff` bị `403` | **PASS** |
+| `USR-02` | Tạo, khóa/mở khóa tài khoản & chặn đăng nhập khi khóa | `POST /api/users` → đăng nhập `200` → `PUT /lock` → đăng nhập `401` → `PUT /unlock` → đăng nhập `200` | Luồng quản lý & khóa tài khoản hoạt động chính xác 100% | **PASS** |

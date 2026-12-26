@@ -733,6 +733,47 @@ try {
     }
 
     # =======================================================================
+    # F2. BÁO CÁO MỞ RỘNG & QUẢN LÝ NGƯỜI DÙNG (TUẦN 8)
+    # =======================================================================
+    Check 'RPT-01' 'Báo cáo thiết bị sắp hết bảo hành (30-90 ngày) & kiểm tra tham số sai' {
+        $ok30 = Api GET '/api/reports/expiring-warranties?days=30'
+        $ok90 = Api GET '/api/reports/expiring-warranties?days=90'
+        $bad  = Api GET '/api/reports/expiring-warranties?days=10'
+        $deny = Api GET '/api/reports/expiring-warranties?days=30' $null 'application/json' '' $staffToken
+        $script:Detail = "30d=$($ok30.Data.total), 90d=$($ok90.Data.total), bad=$($bad.Status), staff=$($deny.Status)"
+        $ok30.Status -eq 200 -and $ok90.Status -eq 200 -and (Is-StructuredError $bad 400) -and (Is-StructuredError $deny 403)
+    }
+
+    Check 'RPT-02' 'Báo cáo tổng chi phí bảo trì & phân theo trạng thái' {
+        $cost = Api GET '/api/reports/maintenance-costs'
+        $deny = Api GET '/api/reports/maintenance-costs' $null 'application/json' '' $staffToken
+        $script:Detail = "HTTP=$($cost.Status), total=$($cost.Data.total_cost) $($cost.Data.currency), count=$($cost.Data.total_maintenances), staff=$($deny.Status)"
+        $cost.Status -eq 200 -and $cost.Data.currency -eq 'VND' -and $cost.Data.total_maintenances -ge $baseMaintenances -and (Is-StructuredError $deny 403)
+    }
+
+    Check 'USR-01' 'Quản lý người dùng: chỉ admin được truy cập; technician & staff bị 403' {
+        $adm = Api GET '/api/users'
+        $tec = Api GET '/api/users' $null 'application/json' '' $techToken
+        $stf = Api GET '/api/users' $null 'application/json' '' $staffToken
+        $script:Detail = "admin=$($adm.Status) ($(Count $adm.Data) users), tech=$($tec.Status), staff=$($stf.Status)"
+        $adm.Status -eq 200 -and (Count $adm.Data) -ge 5 -and (Is-StructuredError $tec 403) -and (Is-StructuredError $stf 403)
+    }
+
+    Check 'USR-02' 'Admin tạo, cập nhật, khóa/mở khóa tài khoản & kiểm tra đăng nhập bị chặn khi khóa' {
+        $uName = "rtuser_$($token.ToLowerInvariant())"
+        $uCreate = Api POST '/api/users' (@{ username = $uName; full_name = 'User Test W8'; email = "$uName@test.local"; password = 'TestUser2026!'; role = 'staff'; department = 'QA' })
+        $uId = $uCreate.Data.id
+        $uLogin1 = Api POST '/api/auth/login' (@{ username = $uName; password = 'TestUser2026!' }) 'application/json' '' ''
+        $uLock   = Api PUT "/api/users/$uId/lock"
+        $uLogin2 = Api POST '/api/auth/login' (@{ username = $uName; password = 'TestUser2026!' }) 'application/json' '' ''
+        $uUnlock = Api PUT "/api/users/$uId/unlock"
+        $uLogin3 = Api POST '/api/auth/login' (@{ username = $uName; password = 'TestUser2026!' }) 'application/json' '' ''
+        Sql "DELETE FROM users WHERE id = $uId" | Out-Null
+        $script:Detail = "create=$($uCreate.Status), login=$($uLogin1.Status), lock=$($uLock.Status), loginLocked=$($uLogin2.Status), unlock=$($uUnlock.Status), loginUnlocked=$($uLogin3.Status)"
+        $uCreate.Status -eq 201 -and $uLogin1.Status -eq 200 -and $uLock.Status -eq 200 -and (Is-StructuredError $uLogin2 401) -and $uUnlock.Status -eq 200 -and $uLogin3.Status -eq 200
+    }
+
+    # =======================================================================
     # G. TÍCH HỢP FRONTEND
     # =======================================================================
     Check 'REG-05' 'Frontend chạy và API cho phép CORS từ localhost:5173' {
@@ -823,7 +864,7 @@ if ($script:DecodeQueue.Count -gt 0) {
 # ---------------------------------------------------------------------------
 # Tổng hợp & báo cáo
 # ---------------------------------------------------------------------------
-$order = 'AUTH', 'FLT', 'QR', 'SCN', 'MNT', 'EXP', 'REG'
+$order = 'AUTH', 'FLT', 'QR', 'SCN', 'MNT', 'EXP', 'RPT', 'USR', 'REG'
 $rows = $script:Cases.Keys | Sort-Object @{ Expression = { [array]::IndexOf($order, $_.Split('-')[0]) } }, @{ Expression = { [int]($_.Split('-')[1]) } }
 $passed = @($rows | Where-Object { $script:Cases[$_].Ok }).Count
 $total = @($rows).Count
